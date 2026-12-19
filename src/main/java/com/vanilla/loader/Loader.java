@@ -49,11 +49,25 @@ public final class Loader {
     }
 
     private static void scanAndAttach(File selfJar) {
+        // Log every visible JVM once per scan cycle so we can tell the
+        // difference between "attach API doesn't see the JVM at all" and
+        // "attach API sees it but it doesn't match our needles".
+        List<VirtualMachineDescriptor> visible = VirtualMachine.list();
+        if (emptyScans % 8 == 0) { // every ~12s
+            StringBuilder sb = new StringBuilder("visible JVMs (" + visible.size() + "): ");
+            for (VirtualMachineDescriptor d : visible) {
+                sb.append("\n  pid=").append(d.id()).append(" name=").append(d.displayName());
+            }
+            Log.info(sb.toString());
+        }
+
         List<VirtualMachineDescriptor> mcs = ProcessFinder.findMinecraft();
         if (mcs.isEmpty()) {
             emptyScans++;
             if (emptyScans == 20 && !warnedNoMc) {   // ~30s of nothing
-                Toast.warn("Vanilla", "30s of scanning and no Minecraft JVM found. Check that MC is launched and the launcher uses Java 21+.");
+                Toast.warn("Vanilla",
+                        "30s of scanning: " + visible.size() + " JVMs visible, none matched Minecraft. " +
+                        "Open log for full list.");
                 warnedNoMc = true;
             }
         } else {
