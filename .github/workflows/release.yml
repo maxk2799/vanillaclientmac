@@ -30,6 +30,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Install WiX 3 (windows only — jpackage --type exe needs it)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          choco install wixtoolset --yes --no-progress
+          # ensure the wix bin dir is on PATH for the rest of the job
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+
       - name: Build fat jar (gradle)
         shell: bash
         run: |
