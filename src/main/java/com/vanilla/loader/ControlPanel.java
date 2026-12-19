@@ -2,30 +2,45 @@ package com.vanilla.loader;
 
 import com.vanilla.gui.Theme;
 import com.vanilla.gui.widget.RoundedPanel;
-import com.vanilla.gui.widget.ToggleSwitch;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.util.function.Supplier;
 
 /**
- * Daemon control panel — the EXE opens this as its main window. Tabs:
+ * Vape-style launcher window. Compact, dark, single focus:
  *
- *   Status   — hooked/idle badge, pid list, "Attach now" button
- *   Actions  — Open log, Check for updates, Update now, Uninstall
- *   Logs     — live-tail of %APPDATA%\Vanilla\vanilla.log
- *   Settings — auto-attach, autostart on login, panic hotkey binding
+ *     ┌──────────────────────────────────────┐
+ *     │  V  VANILLA                      ×   │
+ *     │                                      │
+ *     │        ┌────────────────────┐        │
+ *     │        │  ⬤  HOOKED         │        │
+ *     │        └────────────────────┘        │
+ *     │                                      │
+ *     │   [ enter key                  ]     │
+ *     │                                      │
+ *     │        ┌──────────────┐              │
+ *     │        │    INJECT    │              │
+ *     │        └──────────────┘              │
+ *     │                                      │
+ *     │   target: Minecraft Java 26.x        │
+ *     │   update · logs · advanced           │
+ *     └──────────────────────────────────────┘
  *
- * Close the window (X): minimises to tray, doesn't quit the daemon.
- * Tray "Show window" re-opens.
+ * Small (~460×360). Advanced link opens the detailed tabs (status /
+ * actions / logs / settings) in a secondary window.
  */
 public final class ControlPanel {
 
     private JFrame frame;
-    private JLabel statusBadge;
+    private JLabel statusLabel;
+    private StatusDot statusDot;
     private JTextArea logArea;
     private final Supplier<Boolean> isHookedFn;
     private final Runnable manualAttach;
@@ -42,134 +57,203 @@ public final class ControlPanel {
 
     public void hide() { if (frame != null) frame.setVisible(false); }
 
+    // ============================================================
+    //  main (launcher) window
+    // ============================================================
+
     private void build() {
-        frame = new JFrame("Vanilla Control Panel");
+        frame = new JFrame("Vanilla");
         frame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
-        frame.setSize(720, 480);
+        frame.setResizable(false);
+        frame.setUndecorated(false);
+        frame.setSize(460, 400);
         frame.setLocationRelativeTo(null);
         frame.getContentPane().setBackground(Theme.BG);
+        try { frame.setIconImage(buildAppIcon()); } catch (Throwable ignored) {}
 
-        JPanel root = new JPanel(new BorderLayout());
+        JPanel root = new JPanel();
+        root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
         root.setBackground(Theme.BG);
+        root.setBorder(new EmptyBorder(24, 32, 20, 32));
 
-        root.add(buildHeader(),   BorderLayout.NORTH);
-        root.add(buildTabs(),     BorderLayout.CENTER);
-        root.add(buildFooter(),   BorderLayout.SOUTH);
+        root.add(buildBrand());
+        root.add(Box.createVerticalStrut(18));
+        root.add(buildStatusPill());
+        root.add(Box.createVerticalStrut(18));
+        root.add(buildKeyField());
+        root.add(Box.createVerticalStrut(14));
+        root.add(buildInjectButton());
+        root.add(Box.createVerticalGlue());
+        root.add(buildFooter());
 
         frame.setContentPane(root);
         frame.setVisible(true);
 
-        // live refresh: update status badge every 1s
-        new Timer(1000, e -> refresh()).start();
+        new Timer(900, e -> refreshStatus()).start();
     }
 
-    // -------- header --------
+    // -------- brand --------
 
-    private JComponent buildHeader() {
-        JPanel h = new JPanel(new BorderLayout(16, 0));
-        h.setBackground(Theme.BG_PANEL);
-        h.setBorder(new EmptyBorder(14, 20, 14, 20));
+    private JComponent buildBrand() {
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
+        row.setOpaque(false);
+        row.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel brand = new JLabel("VANILLA");
-        brand.setForeground(Theme.ACCENT);
-        brand.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 20));
+        JLabel logo = new JLabel() {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                // rounded tile
+                g.setColor(Theme.BG_PANEL);
+                g.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+                g.setColor(Theme.ACCENT);
+                g.fillRect(0, 0, 3, getHeight());
+                g.setColor(Theme.TEXT);
+                g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 20));
+                FontMetrics fm = g.getFontMetrics();
+                String s = "V";
+                int x = (getWidth() - fm.stringWidth(s)) / 2;
+                int y = (getHeight() + fm.getAscent() - fm.getDescent()) / 2 - 1;
+                g.drawString(s, x, y);
+                g.dispose();
+            }
+        };
+        logo.setPreferredSize(new Dimension(34, 34));
 
-        JLabel sub = new JLabel("  control panel  •  target 26.4  •  v" + Updater.VERSION);
+        JLabel name = new JLabel("VANILLA");
+        name.setForeground(Theme.TEXT);
+        name.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 22));
+
+        JLabel sub = new JLabel("  v" + Updater.VERSION);
         sub.setForeground(Theme.TEXT_MUTED);
         sub.setFont(Theme.SMALL);
 
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        left.setOpaque(false);
-        left.add(brand);
-        left.add(sub);
-
-        statusBadge = new JLabel("checking…", SwingConstants.CENTER);
-        statusBadge.setOpaque(true);
-        statusBadge.setForeground(Theme.TEXT);
-        statusBadge.setBackground(Theme.BG_SELECTED);
-        statusBadge.setFont(Theme.BODY_B);
-        statusBadge.setBorder(new EmptyBorder(6, 14, 6, 14));
-
-        h.add(left,        BorderLayout.WEST);
-        h.add(statusBadge, BorderLayout.EAST);
-        return h;
+        row.add(logo);
+        row.add(name);
+        row.add(sub);
+        return row;
     }
 
-    // -------- tabs --------
+    // -------- status pill --------
 
-    private JComponent buildTabs() {
-        JTabbedPane t = new JTabbedPane();
-        t.setBackground(Theme.BG);
-        t.setForeground(Theme.TEXT);
-        t.setFont(Theme.BODY_B);
-        t.addTab("Status",   buildStatusTab());
-        t.addTab("Actions",  buildActionsTab());
-        t.addTab("Logs",     buildLogsTab());
-        t.addTab("Settings", buildSettingsTab());
-        return t;
+    private JComponent buildStatusPill() {
+        RoundedPanel pill = new RoundedPanel(20, new FlowLayout(FlowLayout.CENTER, 10, 6)) {
+            @Override public Dimension getMaximumSize() { return new Dimension(240, 36); }
+        };
+        pill.setBackground(Theme.BG_PANEL);
+        pill.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        statusDot = new StatusDot();
+        statusDot.setPreferredSize(new Dimension(12, 12));
+
+        statusLabel = new JLabel("IDLE");
+        statusLabel.setForeground(Theme.TEXT_DIM);
+        statusLabel.setFont(Theme.BODY_B);
+
+        pill.add(statusDot);
+        pill.add(statusLabel);
+        return pill;
     }
 
-    private JComponent buildStatusTab() {
-        JPanel p = page();
-        p.add(h1("Status"));
-        p.add(Box.createVerticalStrut(10));
+    // -------- key field --------
 
-        RoundedPanel card = card();
-        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.add(new JLabel("<html><div style='color:#e6e7eb'>The daemon is running in the background. "
-                + "When Minecraft launches, Vanilla will auto-inject within ~2 seconds.</div></html>"));
-        card.add(Box.createVerticalStrut(10));
+    private JComponent buildKeyField() {
+        JPanel row = new JPanel(new BorderLayout());
+        row.setOpaque(false);
+        row.setAlignmentX(Component.CENTER_ALIGNMENT);
+        row.setMaximumSize(new Dimension(380, 38));
 
-        JButton attach = pretty("Attach now");
-        attach.addActionListener(e -> {
+        JTextField field = new JTextField();
+        field.setText("coming soon — paid tier");
+        field.setEnabled(false);
+        field.setDisabledTextColor(Theme.TEXT_MUTED);
+        field.setFont(Theme.MONO);
+        field.setBackground(Theme.BG_PANEL);
+        field.setForeground(Theme.TEXT);
+        field.setCaretColor(Theme.ACCENT);
+        field.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(Theme.DIVIDER, 1, true),
+                new EmptyBorder(8, 12, 8, 12)));
+
+        row.add(field, BorderLayout.CENTER);
+        return row;
+    }
+
+    // -------- inject button --------
+
+    private JComponent buildInjectButton() {
+        PrettyButton b = new PrettyButton("INJECT");
+        b.setAlignmentX(Component.CENTER_ALIGNMENT);
+        b.setPreferredSize(new Dimension(220, 44));
+        b.setMaximumSize(new Dimension(220, 44));
+        b.addActionListener(e -> {
             if (manualAttach != null) manualAttach.run();
-            Toast.info("Vanilla", "Manual attach triggered.");
+            Toast.info("Vanilla", "Manual inject triggered.");
         });
-        card.add(attach);
-        p.add(card);
-        p.add(Box.createVerticalGlue());
-        return wrapScroll(p);
+        return b;
     }
 
-    private JComponent buildActionsTab() {
-        JPanel p = page();
-        p.add(h1("Actions"));
-        p.add(Box.createVerticalStrut(10));
+    // -------- footer --------
 
-        p.add(actionCard("Open log",
-                "Opens %APPDATA%\\Vanilla\\vanilla.log in your default text editor.",
-                "Open", () -> {
-                    try { Desktop.getDesktop().open(new java.io.File(Log.path())); }
-                    catch (Exception ex) { Toast.error("Vanilla", ex.getMessage()); }
-                }));
-        p.add(Box.createVerticalStrut(8));
+    private JComponent buildFooter() {
+        JPanel col = new JPanel();
+        col.setLayout(new BoxLayout(col, BoxLayout.Y_AXIS));
+        col.setOpaque(false);
+        col.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        p.add(actionCard("Check for updates",
-                "Pings the releases API for a newer tag. Toasts if one is available.",
-                "Check", Updater::check));
-        p.add(Box.createVerticalStrut(8));
+        JLabel target = new JLabel("target: Minecraft Java 26.x", SwingConstants.CENTER);
+        target.setForeground(Theme.TEXT_MUTED);
+        target.setFont(Theme.SMALL);
+        target.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        p.add(actionCard("Update now",
-                "Downloads the latest installer (if one was found), verifies its SHA-256, runs it, exits so the file can be replaced.",
-                "Update", Updater::applyPending));
-        p.add(Box.createVerticalStrut(8));
+        JPanel links = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 0));
+        links.setOpaque(false);
+        links.add(linkLabel("update",   Updater::check));
+        links.add(dim(" · "));
+        links.add(linkLabel("logs",     this::openLogWindow));
+        links.add(dim(" · "));
+        links.add(linkLabel("advanced", this::openAdvanced));
+        links.add(dim(" · "));
+        links.add(linkLabel("uninstall", this::runUninstall));
 
-        p.add(actionCard("Uninstall",
-                "Runs the installed uninstaller + clears the portable install + startup shortcut. Leaves config / logs. Full wipe: use CLEANER.bat from the release.",
-                "Uninstall", () -> {
-                    int ok = JOptionPane.showConfirmDialog(frame,
-                            "Uninstall Vanilla now? (Configs and logs are kept.)",
-                            "Uninstall", JOptionPane.YES_NO_OPTION);
-                    if (ok == JOptionPane.YES_OPTION) runUninstall();
-                }));
-        p.add(Box.createVerticalGlue());
-        return wrapScroll(p);
+        col.add(target);
+        col.add(Box.createVerticalStrut(6));
+        col.add(links);
+        return col;
     }
 
-    private JComponent buildLogsTab() {
-        JPanel p = page();
-        p.add(h1("Log"));
-        p.add(Box.createVerticalStrut(10));
+    private JComponent linkLabel(String text, Runnable onClick) {
+        JLabel l = new JLabel(text);
+        l.setForeground(Theme.ACCENT);
+        l.setFont(Theme.SMALL);
+        l.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        l.addMouseListener(new MouseAdapter() {
+            @Override public void mouseEntered(MouseEvent e) { l.setForeground(Theme.ACCENT.brighter()); }
+            @Override public void mouseExited (MouseEvent e) { l.setForeground(Theme.ACCENT); }
+            @Override public void mouseClicked(MouseEvent e) { onClick.run(); }
+        });
+        return l;
+    }
+
+    private JComponent dim(String s) {
+        JLabel l = new JLabel(s);
+        l.setForeground(Theme.TEXT_MUTED);
+        l.setFont(Theme.SMALL);
+        return l;
+    }
+
+    // ============================================================
+    //  secondary: logs + advanced
+    // ============================================================
+
+    private JFrame logFrame;
+    private void openLogWindow() {
+        if (logFrame != null) { logFrame.setVisible(true); logFrame.toFront(); return; }
+        logFrame = new JFrame("Vanilla — Logs");
+        logFrame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
+        logFrame.setSize(720, 460);
+        logFrame.setLocationRelativeTo(frame);
+        logFrame.getContentPane().setBackground(Theme.BG);
 
         logArea = new JTextArea();
         logArea.setBackground(Theme.BG_PANEL);
@@ -180,102 +264,46 @@ public final class ControlPanel {
 
         JScrollPane sc = new JScrollPane(logArea);
         sc.setBorder(null);
-        sc.setPreferredSize(new Dimension(0, 300));
-        p.add(sc);
-        return wrapScroll(p);
+        sc.getViewport().setBackground(Theme.BG_PANEL);
+        logFrame.setContentPane(sc);
+        logFrame.setVisible(true);
+
+        new Timer(1000, e -> refreshLogs()).start();
     }
 
-    private JComponent buildSettingsTab() {
-        JPanel p = page();
-        p.add(h1("Settings"));
-        p.add(Box.createVerticalStrut(10));
+    private JFrame advFrame;
+    private void openAdvanced() {
+        if (advFrame != null) { advFrame.setVisible(true); advFrame.toFront(); return; }
+        advFrame = new JFrame("Vanilla — Advanced");
+        advFrame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
+        advFrame.setSize(560, 440);
+        advFrame.setLocationRelativeTo(frame);
+        advFrame.getContentPane().setBackground(Theme.BG);
 
-        p.add(settingRow("Auto-attach",
-                "Scan every ~1.5s and attach when Minecraft launches.",
-                new ToggleSwitch(() -> true, v -> {})));
-        p.add(Box.createVerticalStrut(6));
-
-        p.add(settingRow("Launch on login",
-                "Keep the daemon running at startup (installer sets this).",
-                new ToggleSwitch(() -> true, v -> {})));
-        p.add(Box.createVerticalStrut(6));
-
-        p.add(settingRow("Panic hotkey",
-                "In-game key that kills the client (default End). Click a module in-game and press a key to rebind.",
-                keyPickerLabel("End")));
-        p.add(Box.createVerticalGlue());
-        return wrapScroll(p);
-    }
-
-    // -------- footer --------
-
-    private JComponent buildFooter() {
-        JPanel f = new JPanel(new BorderLayout());
-        f.setBackground(Theme.BG_PANEL);
-        f.setBorder(new EmptyBorder(8, 20, 8, 20));
-        JLabel hint = new JLabel("Closing this window minimises to tray — the daemon keeps running. Quit via tray menu.");
-        hint.setForeground(Theme.TEXT_MUTED);
-        hint.setFont(Theme.SMALL);
-        f.add(hint, BorderLayout.WEST);
-        return f;
-    }
-
-    // -------- helpers --------
-
-    private JPanel page() {
         JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         p.setBackground(Theme.BG);
         p.setBorder(new EmptyBorder(16, 20, 16, 20));
-        return p;
+
+        p.add(advRow("Attach now",     "Manually re-scan processes and attach to any Minecraft JVM.",   "Attach", () -> {
+            if (manualAttach != null) manualAttach.run();
+        }));
+        p.add(Box.createVerticalStrut(8));
+        p.add(advRow("Check for updates", "Query GitHub Releases API for a newer tag.",               "Check",   Updater::check));
+        p.add(Box.createVerticalStrut(8));
+        p.add(advRow("Update now",     "Download and install the pending update (verifies SHA-256).", "Update",  Updater::applyPending));
+        p.add(Box.createVerticalStrut(8));
+        p.add(advRow("Panic hotkey",   "Change the in-game key that kills the client (default End).", "Rebind",  this::rebindPanic));
+        p.add(Box.createVerticalStrut(8));
+        p.add(advRow("Uninstall",      "Run the installed uninstaller + clear startup entry.",        "Uninstall", this::runUninstall));
+
+        advFrame.setContentPane(new JScrollPane(p) {{
+            setBorder(null); getViewport().setBackground(Theme.BG);
+        }});
+        advFrame.setVisible(true);
     }
 
-    private JComponent wrapScroll(JComponent c) {
-        JScrollPane sc = new JScrollPane(c);
-        sc.setBorder(null);
-        sc.getViewport().setBackground(Theme.BG);
-        sc.getVerticalScrollBar().setUnitIncrement(14);
-        return sc;
-    }
-
-    private JLabel h1(String s) {
-        JLabel l = new JLabel(s);
-        l.setForeground(Theme.TEXT);
-        l.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 16));
-        l.setBorder(new EmptyBorder(0, 2, 8, 0));
-        return l;
-    }
-
-    private RoundedPanel card() {
-        RoundedPanel c = new RoundedPanel(10, new FlowLayout(FlowLayout.LEFT, 10, 10));
-        c.setBackground(Theme.BG_CARD);
-        c.setAlignmentX(Component.LEFT_ALIGNMENT);
-        c.setMaximumSize(new Dimension(Integer.MAX_VALUE, 160));
-        return c;
-    }
-
-    private RoundedPanel actionCard(String title, String desc, String btnLabel, Runnable onClick) {
-        RoundedPanel c = new RoundedPanel(10, new BorderLayout(14, 0));
-        c.setBorder(new EmptyBorder(12, 16, 12, 16));
-        c.setAlignmentX(Component.LEFT_ALIGNMENT);
-        c.setMaximumSize(new Dimension(Integer.MAX_VALUE, 90));
-
-        JPanel left = new JPanel();
-        left.setLayout(new BoxLayout(left, BoxLayout.Y_AXIS));
-        left.setOpaque(false);
-        JLabel t = new JLabel(title); t.setForeground(Theme.TEXT);     t.setFont(Theme.H1);
-        JLabel d = new JLabel("<html><div style='color:#8c8e96'>" + desc + "</div></html>"); d.setFont(Theme.SMALL);
-        left.add(t); left.add(d);
-
-        JButton b = pretty(btnLabel);
-        b.addActionListener(e -> onClick.run());
-
-        c.add(left, BorderLayout.CENTER);
-        c.add(b,    BorderLayout.EAST);
-        return c;
-    }
-
-    private JComponent settingRow(String title, String desc, JComponent control) {
+    private RoundedPanel advRow(String title, String desc, String btn, Runnable onClick) {
         RoundedPanel c = new RoundedPanel(10, new BorderLayout(14, 0));
         c.setBorder(new EmptyBorder(12, 16, 12, 16));
         c.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -288,93 +316,28 @@ public final class ControlPanel {
         JLabel d = new JLabel("<html><div style='color:#8c8e96'>" + desc + "</div></html>"); d.setFont(Theme.SMALL);
         left.add(t); left.add(d);
 
-        c.add(left,    BorderLayout.CENTER);
-        c.add(control, BorderLayout.EAST);
+        PrettyButton b = new PrettyButton(btn);
+        b.setPreferredSize(new Dimension(110, 34));
+        b.addActionListener(e -> onClick.run());
+
+        c.add(left, BorderLayout.CENTER);
+        c.add(b,    BorderLayout.EAST);
         return c;
     }
 
-    private JComponent keyPickerLabel(String current) {
-        JButton b = pretty(current);
-        b.addActionListener(e -> {
-            String s = JOptionPane.showInputDialog(frame,
-                    "GLFW key code (e.g. 269 = End, 256 = Esc, 344 = Right Shift):",
-                    "Panic hotkey", JOptionPane.PLAIN_MESSAGE);
-            if (s != null && !s.isBlank()) {
-                try {
-                    int k = Integer.parseInt(s.trim());
-                    // Bind the Kill module to this key.
-                    var kill = com.vanilla.Vanilla.MODULES.get("Kill");
-                    if (kill != null) { kill.bind().set(k); b.setText(String.valueOf(k)); }
-                } catch (NumberFormatException ignored) {}
-            }
-        });
-        return b;
-    }
-
-    private JButton pretty(String text) {
-        JButton b = new JButton(text) {
-            @Override protected void paintComponent(Graphics g0) {
-                Graphics2D g = (Graphics2D) g0.create();
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g.setColor(getModel().isPressed() ? Theme.ACCENT_DIM
-                         : getModel().isRollover() ? Theme.ACCENT.darker()
-                         : Theme.ACCENT);
-                g.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
-                g.setColor(Theme.BG);
-                g.setFont(Theme.BODY_B);
-                FontMetrics fm = g.getFontMetrics();
-                int x = (getWidth()  - fm.stringWidth(getText())) / 2;
-                int y = (getHeight() + fm.getAscent() - fm.getDescent()) / 2;
-                g.drawString(getText(), x, y);
-                g.dispose();
-            }
-        };
-        b.setBorderPainted(false);
-        b.setContentAreaFilled(false);
-        b.setFocusPainted(false);
-        b.setOpaque(false);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setPreferredSize(new Dimension(110, 34));
-        return b;
-    }
-
-    // -------- live --------
-
-    private void refresh() {
-        boolean hooked = isHookedFn.get();
-        if (hooked) {
-            statusBadge.setText("  HOOKED  ");
-            statusBadge.setBackground(Theme.ACCENT_DIM);
-            statusBadge.setForeground(Theme.TEXT);
-        } else {
-            statusBadge.setText("  IDLE  ");
-            statusBadge.setBackground(Theme.BG_SELECTED);
-            statusBadge.setForeground(Theme.TEXT_DIM);
-        }
-
-        if (logArea != null && logArea.isShowing()) {
-            try (BufferedReader r = new BufferedReader(new FileReader(Log.path()))) {
-                StringBuilder sb = new StringBuilder();
-                String line;
-                // last ~2000 lines
-                java.util.ArrayDeque<String> ring = new java.util.ArrayDeque<>();
-                while ((line = r.readLine()) != null) {
-                    ring.addLast(line);
-                    if (ring.size() > 2000) ring.removeFirst();
-                }
-                for (String s : ring) sb.append(s).append("\n");
-                if (!sb.toString().equals(logArea.getText())) {
-                    int pos = logArea.getCaretPosition();
-                    logArea.setText(sb.toString());
-                    logArea.setCaretPosition(Math.min(pos, logArea.getDocument().getLength()));
-                }
-            } catch (Exception ignored) {}
-        }
+    private void rebindPanic() {
+        String s = JOptionPane.showInputDialog(frame,
+                "GLFW keycode for panic:\n  End = 269\n  Esc = 256\n  Right Shift = 344\n  H = 72",
+                "Rebind panic hotkey", JOptionPane.PLAIN_MESSAGE);
+        if (s == null || s.isBlank()) return;
+        try {
+            int k = Integer.parseInt(s.trim());
+            var kill = com.vanilla.Vanilla.MODULES.get("Kill");
+            if (kill != null) { kill.bind().set(k); Toast.info("Vanilla", "Panic bound to GLFW " + k); }
+        } catch (NumberFormatException ignored) {}
     }
 
     private void runUninstall() {
-        // Fire-and-forget the UNINSTALL batch if it's next to us; otherwise
-        // delete the obvious stuff ourselves.
         try {
             java.io.File jar = new java.io.File(Loader.class.getProtectionDomain()
                     .getCodeSource().getLocation().toURI());
@@ -382,10 +345,118 @@ public final class ControlPanel {
             if (bat.exists()) {
                 new ProcessBuilder("cmd.exe", "/c", "start", "", bat.getAbsolutePath()).start();
             } else {
-                Toast.warn("Vanilla", "UNINSTALL.bat not found next to the install. Use CLEANER.bat from the release instead.");
+                Toast.warn("Vanilla", "UNINSTALL.bat not next to install. Grab it from the release.");
             }
         } catch (Exception e) {
             Toast.error("Vanilla", e.getMessage());
         }
+    }
+
+    // -------- live --------
+
+    private void refreshStatus() {
+        boolean hooked = isHookedFn.get();
+        statusLabel.setText(hooked ? "HOOKED" : "IDLE");
+        statusLabel.setForeground(hooked ? Theme.TEXT : Theme.TEXT_DIM);
+        statusDot.setState(hooked);
+        statusDot.repaint();
+    }
+
+    private void refreshLogs() {
+        if (logArea == null || !logArea.isShowing()) return;
+        try (BufferedReader r = new BufferedReader(new FileReader(Log.path()))) {
+            java.util.ArrayDeque<String> ring = new java.util.ArrayDeque<>();
+            String line;
+            while ((line = r.readLine()) != null) {
+                ring.addLast(line);
+                if (ring.size() > 2000) ring.removeFirst();
+            }
+            StringBuilder sb = new StringBuilder();
+            for (String s : ring) sb.append(s).append('\n');
+            String neu = sb.toString();
+            if (!neu.equals(logArea.getText())) {
+                logArea.setText(neu);
+                logArea.setCaretPosition(logArea.getDocument().getLength());
+            }
+        } catch (Exception ignored) {}
+    }
+
+    // ============================================================
+    //  widgets
+    // ============================================================
+
+    private static final class StatusDot extends JComponent {
+        private boolean on = false;
+        private float pulse = 0f;
+        private final Timer anim;
+
+        StatusDot() {
+            anim = new Timer(60, e -> { pulse = (pulse + 0.08f) % 1.0f; repaint(); });
+            anim.start();
+        }
+
+        void setState(boolean on) { this.on = on; }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Color core  = on ? Theme.ACCENT : Theme.DANGER;
+            Color halo  = new Color(core.getRed(), core.getGreen(), core.getBlue(), 90);
+
+            // pulsing halo while hooked
+            if (on) {
+                int haloSize = (int)(14 + pulse * 6);
+                g.setColor(halo);
+                g.fillOval((getWidth() - haloSize) / 2, (getHeight() - haloSize) / 2, haloSize, haloSize);
+            }
+            int size = 10;
+            g.setColor(core);
+            g.fillOval((getWidth() - size) / 2, (getHeight() - size) / 2, size, size);
+            g.dispose();
+        }
+    }
+
+    private static final class PrettyButton extends JButton {
+        PrettyButton(String text) {
+            super(text);
+            setBorderPainted(false);
+            setContentAreaFilled(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Color base = Theme.ACCENT;
+            Color bg = getModel().isPressed() ? Theme.ACCENT_DIM
+                     : getModel().isRollover() ? base.brighter() : base;
+            g.setColor(bg);
+            g.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+            g.setColor(Theme.BG);
+            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 13));
+            FontMetrics fm = g.getFontMetrics();
+            int x = (getWidth() - fm.stringWidth(getText())) / 2;
+            int y = (getHeight() + fm.getAscent() - fm.getDescent()) / 2;
+            g.drawString(getText(), x, y);
+            g.dispose();
+        }
+    }
+
+    private BufferedImage buildAppIcon() {
+        int s = 64;
+        BufferedImage img = new BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(Theme.BG_PANEL);
+        g.fillRoundRect(0, 0, s, s, 14, 14);
+        g.setColor(Theme.ACCENT);
+        g.fillRect(0, 0, 6, s);
+        g.setColor(Theme.TEXT);
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 36));
+        FontMetrics fm = g.getFontMetrics();
+        g.drawString("V", (s - fm.stringWidth("V")) / 2 + 2, (s + fm.getAscent() - fm.getDescent()) / 2);
+        g.dispose();
+        return img;
     }
 }
