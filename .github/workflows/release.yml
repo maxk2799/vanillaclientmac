@@ -61,6 +61,13 @@ jobs:
             --java-options -Xmx256m \
             $EXTRA
 
+      - name: Stage release helpers (windows only)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          cp UNINSTALL.bat build/dist/
+          cp CLEANER.bat   build/dist/
+
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
@@ -68,6 +75,9 @@ jobs:
           path: |
             ${{ matrix.asset_glob }}
             build/libs/vanilla-all-1.0.0.jar
+            build/dist/UNINSTALL.bat
+            build/dist/CLEANER.bat
+          if-no-files-found: ignore
 
   release:
     needs: build
