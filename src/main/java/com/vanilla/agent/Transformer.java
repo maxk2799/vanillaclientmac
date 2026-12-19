@@ -60,6 +60,9 @@ public final class Transformer implements ClassFileTransformer {
             if (looksLikeGameRenderer(cn)) {
                 modified |= patchRender(cn);
             }
+            if (looksLikeKeyboard(cn)) {
+                modified |= patchKeyCallback(cn);
+            }
 
             if (!modified) return null;
 
@@ -104,6 +107,16 @@ public final class Transformer implements ClassFileTransformer {
         return cn.name.endsWith("GameRenderer")
             || hasMethod(cn, "render", "(FJZ)V")
             || hasMethod(cn, "render", "(Lnet/minecraft/client/render/RenderTickCounter;Z)V");
+    }
+
+    private static boolean looksLikeKeyboard(ClassNode cn) {
+        // Yarn: net.minecraft.client.Keyboard.onKey(long window, int key, int scan, int action, int mods)
+        // Mojmap: net.minecraft.client.KeyboardHandler.keyPress(...)
+        for (MethodNode m : cn.methods) {
+            if ((m.name.equals("onKey") || m.name.equals("keyPress"))
+                    && m.desc.equals("(JIIII)V")) return true;
+        }
+        return false;
     }
 
     private static boolean hasMethod(ClassNode cn, String name, String desc) {
@@ -174,6 +187,24 @@ public final class Transformer implements ClassFileTransformer {
             InsnList pre = new InsnList();
             pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
                     "com/vanilla/Vanilla", "onRender", "()V", false));
+            m.instructions.insert(pre);
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean patchKeyCallback(ClassNode cn) {
+        // Call KeyBridge.onKey(key, action) at method entry.
+        // Signature (JIIII)V: (window, key[arg2=iload 3], scancode, action[arg4=iload 5], mods)
+        for (MethodNode m : cn.methods) {
+            if ((!m.name.equals("onKey") && !m.name.equals("keyPress"))
+                    || !m.desc.equals("(JIIII)V")) continue;
+            InsnList pre = new InsnList();
+            // args on an instance method: this=0, window=1(long,2 slots), key=3, scancode=4, action=5, mods=6
+            pre.add(new VarInsnNode(Opcodes.ILOAD, 3));
+            pre.add(new VarInsnNode(Opcodes.ILOAD, 5));
+            pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                    "com/vanilla/hook/KeyBridge", "onKey", "(II)V", false));
             m.instructions.insert(pre);
             return true;
         }

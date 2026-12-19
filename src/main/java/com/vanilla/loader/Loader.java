@@ -25,6 +25,7 @@ public final class Loader {
     private static volatile boolean enabled = true;
     private static int emptyScans = 0;
     private static boolean warnedNoMc = false;
+    private static ControlPanel panel;
 
     public static void main(String[] args) throws Exception {
         Log.init();
@@ -39,8 +40,18 @@ public final class Loader {
         }
 
         installTray(selfJar);
-        Toast.info("Vanilla", "Daemon is running. Launch Minecraft 26.4 — I'll inject automatically.");
 
+        // Launch the control panel window unless user asked for silent-daemon mode
+        boolean silent = false;
+        for (String a : args) if ("--daemon".equals(a) || "--silent".equals(a)) silent = true;
+        if (!silent) {
+            panel = new ControlPanel(
+                    () -> !ATTACHED.isEmpty(),
+                    () -> { try { attachNow(selfJar); } catch (Exception ex) { Log.error("manual attach", ex); } });
+            panel.show();
+        }
+
+        Toast.info("Vanilla", "Daemon is running. Launch Minecraft 26.4 — I'll inject automatically.");
         Updater.checkInBackground();
 
         //noinspection InfiniteLoopStatement
@@ -145,6 +156,10 @@ public final class Loader {
                 catch (Exception ex) { Toast.error("Vanilla", "Manual attach failed: " + ex.getMessage()); }
             });
             menu.add(now);
+
+            MenuItem showWindow = new MenuItem("Show window");
+            showWindow.addActionListener(e -> { if (panel != null) panel.show(); });
+            menu.add(showWindow);
 
             MenuItem openLog = new MenuItem("Open log");
             openLog.addActionListener(e -> {
