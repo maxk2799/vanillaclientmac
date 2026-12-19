@@ -28,6 +28,7 @@ public abstract class Module {
 
     public final void setEnabled(boolean state) {
         if (state == enabled) return;
+        if (state && !com.vanilla.auth.Vault.allow(name)) return; // sealed vault = no-op
         enabled = state;
         try { if (state) onEnable(); else onDisable(); }
         catch (Throwable t) {

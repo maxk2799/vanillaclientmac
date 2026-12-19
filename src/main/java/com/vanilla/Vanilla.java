@@ -49,9 +49,12 @@ public final class Vanilla {
         }
     }
 
+    private static int tickCount;
+
     public static void onClientTick() {
         if (!alive) return;
         try {
+            if ((++tickCount & 0xFF) == 0) com.vanilla.auth.Watchdog.heartbeat();
             EVENTS.post(UpdateEvent.PRE);
             MODULES.tick();
             EVENTS.post(UpdateEvent.POST);
