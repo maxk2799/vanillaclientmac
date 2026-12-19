@@ -78,7 +78,10 @@ public final class Loader {
             if (ATTACHED.contains(d.id())) continue;
             Log.info("found candidate pid=" + d.id() + " name=" + d.displayName());
             try {
-                VirtualMachine vm = VirtualMachine.attach(d);
+                // attach by PID string — works for both hsperfdata-discovered
+                // descriptors AND the PidDescriptor shim we emit from the
+                // process-table scan path
+                VirtualMachine vm = VirtualMachine.attach(d.id());
                 try {
                     vm.loadAgent(selfJar.getAbsolutePath(), "injected=true");
                     ATTACHED.add(d.id());

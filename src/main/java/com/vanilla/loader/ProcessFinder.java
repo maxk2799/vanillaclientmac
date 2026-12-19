@@ -5,16 +5,25 @@ import com.sun.tools.attach.VirtualMachineDescriptor;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Properties;
 
 /**
- * Scans the local JVM process list for Minecraft candidates. Every known
- * launcher — Mojang's official launcher, Modrinth Launcher (Theseus),
- * Prism, MultiMC, GDLauncher, ATLauncher, CurseForge, Lunar's native shim —
- * eventually invokes net.minecraft.client.main.Main or a mod-loader shim
- * that chains into it. We match any of those, scanning both the attach
- * display name and the system properties of the live JVM (some launchers
- * strip the main-class string from the command line but still load it).
+ * Finds Minecraft JVMs to attach to.
+ *
+ * Two strategies in sequence:
+ *
+ *  A) VirtualMachine.list() — the Attach API's own discovery. Works on JVMs
+ *     that write hsperfdata. Modern game launchers often disable perfdata,
+ *     so this frequently returns only the daemon itself.
+ *
+ *  B) Process-table scan — enumerate every java.exe / javaw.exe on the box
+ *     via ProcessHandle, attempt VirtualMachine.attach(pid) on each. Attach
+ *     by PID uses the on-demand Attach Listener socket, which is present
+ *     even on JVMs without hsperfdata. Then read system properties and
+ *     check if they fingerprint as Minecraft.
+ *
+ * Strategy B is the real workhorse on Windows.
  */
 public final class ProcessFinder {
 
@@ -36,56 +45,101 @@ public final class ProcessFinder {
             // neoforge
             "net.neoforged.fml.loading.FMLLoader",
             "net.neoforged.neoforge.client.NeoForgeClient",
-            // modrinth launcher (theseus)
+            // launchers that wrap the above
             "com.modrinth.theseus",
-            // prism / multimc wrappers
             "org.multimc.EntryPoint",
-            "org.multimc.onesix.OneSixLauncher",
             "org.prismlauncher.EntryPoint",
-            "org.prismlauncher.launcher.impl.StandardLauncher",
-            // lunar
             "com.moonsworth.launcher",
-            // tlauncher
             "org.tlauncher",
-            "net.minecraft.client.Minecraft",
-            "tlauncher",
-            // common fingerprints in the command line even when main is wrapped
+            // path heuristics
             "minecraftforge",
-            "net.minecraft.client",
-            ".minecraft/versions"
+            ".minecraft/versions",
+            ".minecraft\\versions",
+            "\\minecraft\\",
+            "/minecraft/"
     };
 
     public static List<VirtualMachineDescriptor> findMinecraft() {
         List<VirtualMachineDescriptor> matches = new ArrayList<>();
+
+        // --- strategy A: hsperfdata-based discovery ---
         for (VirtualMachineDescriptor d : VirtualMachine.list()) {
-            if (looksLikeMinecraft(d)) matches.add(d);
+            if (isSelf(d.id())) continue;
+            if (nameMatches(d.displayName())) { matches.add(d); continue; }
+            if (deepAttachMatches(d.id())) matches.add(d);
         }
+
+        // --- strategy B: process-table walk ---
+        long selfPid = ProcessHandle.current().pid();
+        ProcessHandle.allProcesses().forEach(ph -> {
+            long pid = ph.pid();
+            if (pid == selfPid) return;
+            Optional<String> cmd = ph.info().command();
+            if (cmd.isEmpty()) return;
+            String exe = cmd.get().toLowerCase();
+            if (!exe.endsWith("java.exe") && !exe.endsWith("javaw.exe")
+                    && !exe.endsWith("/java") && !exe.endsWith("/javaw")) return;
+            // skip if we already found it via list()
+            String id = String.valueOf(pid);
+            for (VirtualMachineDescriptor d : matches) if (d.id().equals(id)) return;
+            if (attachAndCheck(id)) matches.add(new PidDescriptor(id));
+        });
+
         return matches;
     }
 
-    private static boolean looksLikeMinecraft(VirtualMachineDescriptor d) {
-        String name = d.displayName() == null ? "" : d.displayName();
-        if (hits(name)) return true;
+    // ---- helpers ----
 
-        // Deep check: attach briefly, read system properties, detach. Fast,
-        // and lets us catch launchers that hide the main class entirely.
+    private static boolean isSelf(String id) {
+        try { return Long.parseLong(id) == ProcessHandle.current().pid(); }
+        catch (NumberFormatException e) { return false; }
+    }
+
+    private static boolean nameMatches(String display) {
+        if (display == null || display.isEmpty()) return false;
+        for (String n : NEEDLES) if (display.contains(n)) return true;
+        return false;
+    }
+
+    private static boolean deepAttachMatches(String pid) {
+        return attachAndCheck(pid);
+    }
+
+    private static boolean attachAndCheck(String pid) {
         try {
-            VirtualMachine vm = VirtualMachine.attach(d);
+            VirtualMachine vm = VirtualMachine.attach(pid);
             try {
                 Properties p = vm.getSystemProperties();
                 String cp   = p.getProperty("java.class.path", "");
                 String main = p.getProperty("sun.java.command", "");
-                if (hits(cp) || hits(main)) return true;
+                String home = p.getProperty("user.dir", "");
+                return matches(cp) || matches(main) || matches(home);
             } finally { vm.detach(); }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean matches(String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (String n : NEEDLES) if (s.contains(n)) return true;
         return false;
     }
 
-    private static boolean hits(String s) {
-        if (s == null || s.isEmpty()) return false;
-        for (String needle : NEEDLES) {
-            if (s.contains(needle)) return true;
-        }
-        return false;
+    /** VirtualMachineDescriptor shim for strategy-B hits — the Attach API
+     *  normally produces these itself via list(). We fabricate one around a
+     *  raw PID so the caller's code path is uniform. */
+    private static final class PidDescriptor extends VirtualMachineDescriptor {
+        PidDescriptor(String id) { super(DUMMY, id, "pid-scan:" + id); }
     }
+
+    // Need a concrete AttachProvider only so we can instantiate the
+    // Descriptor; we never actually use the provider.
+    private static final com.sun.tools.attach.spi.AttachProvider DUMMY =
+            new com.sun.tools.attach.spi.AttachProvider() {
+                @Override public String name()  { return "pid-scan"; }
+                @Override public String type()  { return "sun"; }
+                @Override public VirtualMachine attachVirtualMachine(String id) { return null; }
+                @Override public List<VirtualMachineDescriptor> listVirtualMachines() { return List.of(); }
+            };
 }
