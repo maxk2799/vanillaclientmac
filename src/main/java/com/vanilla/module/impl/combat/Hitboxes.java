@@ -19,7 +19,9 @@ import java.util.function.Consumer;
  */
 public final class Hitboxes extends Module implements ModuleManager.Tickable {
 
-    private final NumberSetting expand = add(new NumberSetting("expand", 0.3, 0.0, 1.5, 0.05));
+    // Grim/intave allow ~0.1 hitbox slop; anything beyond that is a visible
+    // reach jump on the server. Default low, max capped.
+    private final NumberSetting expand = add(new NumberSetting("expand", 0.1, 0.0, 0.3, 0.02));
 
     public Hitboxes() { super("Hitboxes", Category.COMBAT, "Expand entity bounding boxes"); }
 

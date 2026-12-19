@@ -25,7 +25,9 @@ import java.util.function.Consumer;
  */
 public final class Reach extends Module {
 
-    private final NumberSetting distance = add(new NumberSetting("distance", 3.5, 3.0, 6.0, 0.1));
+    // Grim lenience for melee is ~3.15. Server-cap kicks hard at 3.5. Default
+    // stays inside the Grim window; anything above is a flag even on paper.
+    private final NumberSetting distance = add(new NumberSetting("distance", 3.1, 3.0, 3.4, 0.05));
 
     private final Consumer<PacketEvent> listener = e -> {
         if (e.direction != PacketEvent.Direction.OUTGOING) return;
