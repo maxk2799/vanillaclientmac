@@ -1,42 +1,38 @@
 package com.vanilla.gui;
 
 import com.vanilla.Vanilla;
+import com.vanilla.gui.widget.ModuleCard;
 import com.vanilla.module.Category;
 import com.vanilla.module.Module;
 
 import javax.swing.*;
+import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * Lightweight Swing-based click GUI. We draw in a Swing frame rather than
- * via MC's rendering pipeline — keeps us off GL, zero mapping risk, and lets
- * us always open even if render hooks fail. Hotkey (default F9) toggles it.
- *
- * The hotkey is hooked via a global AWT KeyEventDispatcher installed once,
- * because MC's own keyboard polling runs through LWJGL and ignores AWT.
+ * Dark-themed click GUI. Left sidebar = categories (coloured dots +
+ * selection highlight), right pane = scrolling list of module cards.
+ * Right Shift toggles visibility (left shift ignored to avoid sneak /
+ * chat collisions).
  */
 public final class ClickGUI {
 
     private JFrame frame;
-    private final Map<Category, DefaultListModel<Module>> models = new EnumMap<>(Category.class);
+    private JPanel rightPane;
+    private final Map<Category, JPanel> pages = new EnumMap<>(Category.class);
+    private Category current = Category.COMBAT;
 
-    public void initialise() {
-        installHotkey();
-    }
-
-    public void render() { /* offloaded to Swing EDT */ }
-
-    public void dispose() {
-        if (frame != null) { frame.dispose(); frame = null; }
-    }
+    public void initialise() { installHotkey(); }
+    public void render() { /* Swing EDT handles us */ }
+    public void dispose() { if (frame != null) { frame.dispose(); frame = null; } }
 
     private void installHotkey() {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e -> {
             if (e.getID() != java.awt.event.KeyEvent.KEY_PRESSED) return false;
-            // Right Shift only — ignore the left-side shift so chat / sneak binds
-            // don't pop the menu.
             if (e.getKeyCode() == java.awt.event.KeyEvent.VK_SHIFT
                     && e.getKeyLocation() == java.awt.event.KeyEvent.KEY_LOCATION_RIGHT) {
                 toggle();
@@ -56,65 +52,164 @@ public final class ClickGUI {
     }
 
     private void buildFrame() {
-        frame = new JFrame("Vanilla " + Vanilla.VERSION + " — " + Vanilla.TARGET_MC + " — Right Shift to toggle");
+        frame = new JFrame("Vanilla " + Vanilla.VERSION + " — " + Vanilla.TARGET_MC);
         frame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
-        frame.setSize(640, 420);
+        frame.setSize(820, 540);
         frame.setLocationRelativeTo(null);
         frame.setAlwaysOnTop(true);
+        frame.getContentPane().setBackground(Theme.BG);
 
-        JTabbedPane tabs = new JTabbedPane();
-        for (Category c : Category.values()) tabs.addTab(c.display, buildTab(c));
-        frame.setContentPane(tabs);
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(Theme.BG);
+        root.setBorder(new EmptyBorder(0, 0, 0, 0));
+
+        root.add(buildSidebar(), BorderLayout.WEST);
+        root.add(buildRight(),   BorderLayout.CENTER);
+
+        frame.setContentPane(root);
         frame.setVisible(true);
     }
 
-    private JComponent buildTab(Category c) {
-        DefaultListModel<Module> m = new DefaultListModel<>();
-        for (Module mod : Vanilla.MODULES.byCategory(c)) m.addElement(mod);
-        models.put(c, m);
+    // ------- sidebar -------
 
-        JList<Module> list = new JList<>(m);
-        list.setCellRenderer((JList<? extends Module> jl, Module v, int i, boolean sel, boolean foc) -> {
-            JPanel p = new JPanel(new BorderLayout());
-            JLabel name = new JLabel("  " + v.name + "  ");
-            name.setFont(name.getFont().deriveFont(Font.BOLD));
-            name.setForeground(v.isEnabled() ? new Color(80, 200, 120) : new Color(220, 220, 220));
-            JLabel desc = new JLabel("  " + v.description + "  ");
-            desc.setForeground(new Color(150, 150, 150));
-            p.add(name, BorderLayout.WEST);
-            p.add(desc, BorderLayout.CENTER);
-            p.setBackground(sel ? new Color(45, 48, 55) : new Color(28, 30, 34));
-            return p;
-        });
-        list.addMouseListener(new java.awt.event.MouseAdapter() {
-            @Override public void mouseClicked(java.awt.event.MouseEvent e) {
-                int idx = list.locationToIndex(e.getPoint());
-                if (idx < 0) return;
-                Module mod = m.get(idx);
-                if (e.getClickCount() == 2) openSettings(mod);
-                else mod.toggle();
-                list.repaint();
-            }
-        });
+    private JPanel buildSidebar() {
+        JPanel bar = new JPanel();
+        bar.setLayout(new BoxLayout(bar, BoxLayout.Y_AXIS));
+        bar.setBackground(Theme.BG_PANEL);
+        bar.setPreferredSize(new Dimension(170, 0));
+        bar.setBorder(new EmptyBorder(16, 0, 16, 0));
 
-        JScrollPane sc = new JScrollPane(list);
-        sc.getViewport().setBackground(new Color(28, 30, 34));
-        return sc;
+        JLabel title = new JLabel("  VANILLA");
+        title.setForeground(Theme.ACCENT);
+        title.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 16));
+        title.setBorder(new EmptyBorder(0, 10, 4, 10));
+        bar.add(title);
+
+        JLabel sub = new JLabel("  " + Vanilla.TARGET_MC);
+        sub.setForeground(Theme.TEXT_MUTED);
+        sub.setFont(Theme.SMALL);
+        sub.setBorder(new EmptyBorder(0, 10, 16, 10));
+        bar.add(sub);
+
+        for (Category c : Category.values()) bar.add(sidebarItem(c));
+        bar.add(Box.createVerticalGlue());
+
+        JLabel foot = new JLabel("  Right Shift • End to kill");
+        foot.setForeground(Theme.TEXT_MUTED);
+        foot.setFont(Theme.SMALL);
+        foot.setBorder(new EmptyBorder(4, 10, 2, 10));
+        bar.add(foot);
+        return bar;
     }
 
-    private void openSettings(Module mod) {
-        JDialog d = new JDialog(frame, mod.name, false);
-        d.setSize(360, 320);
-        d.setLocationRelativeTo(frame);
-        JPanel body = new JPanel();
-        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-        for (var s : mod.settings()) {
-            JPanel row = new JPanel(new BorderLayout());
-            row.add(new JLabel(s.name + ": "), BorderLayout.WEST);
-            row.add(new JLabel(String.valueOf(s.get())), BorderLayout.CENTER);
-            body.add(row);
+    private JComponent sidebarItem(Category c) {
+        JPanel row = new JPanel(new BorderLayout(10, 0)) {
+            @Override protected void paintComponent(Graphics g0) {
+                super.paintComponent(g0);
+                if (c == current) {
+                    Graphics2D g = (Graphics2D) g0.create();
+                    g.setColor(Theme.BG_SELECTED);
+                    g.fillRect(0, 0, getWidth(), getHeight());
+                    g.setColor(Theme.categoryAccent(c.display));
+                    g.fillRect(0, 0, 3, getHeight());
+                    g.dispose();
+                }
+            }
+        };
+        row.setOpaque(false);
+        row.setBorder(new EmptyBorder(10, 16, 10, 10));
+        row.setPreferredSize(new Dimension(170, 36));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+        row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+        JPanel dot = new JPanel() {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(Theme.categoryAccent(c.display));
+                g.fillOval(0, 4, 8, 8);
+                g.dispose();
+            }
+        };
+        dot.setOpaque(false);
+        dot.setPreferredSize(new Dimension(10, 16));
+
+        JLabel label = new JLabel(c.display);
+        label.setForeground(c == current ? Theme.TEXT : Theme.TEXT_DIM);
+        label.setFont(Theme.BODY_B);
+
+        row.add(dot, BorderLayout.WEST);
+        row.add(label, BorderLayout.CENTER);
+
+        row.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                select(c);
+            }
+            @Override public void mouseEntered(MouseEvent e) {
+                if (c != current) label.setForeground(Theme.TEXT);
+                row.repaint();
+            }
+            @Override public void mouseExited(MouseEvent e) {
+                if (c != current) label.setForeground(Theme.TEXT_DIM);
+                row.repaint();
+            }
+        });
+        return row;
+    }
+
+    // ------- right pane -------
+
+    private JComponent buildRight() {
+        rightPane = new JPanel(new BorderLayout());
+        rightPane.setBackground(Theme.BG);
+        for (Category c : Category.values()) pages.put(c, buildPage(c));
+        swapPage(current);
+        return rightPane;
+    }
+
+    private JPanel buildPage(Category c) {
+        JPanel page = new JPanel();
+        page.setLayout(new BoxLayout(page, BoxLayout.Y_AXIS));
+        page.setBackground(Theme.BG);
+        page.setBorder(new EmptyBorder(16, 20, 16, 20));
+
+        JLabel h = new JLabel(c.display);
+        h.setForeground(Theme.TEXT);
+        h.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 18));
+        h.setBorder(new EmptyBorder(0, 2, 12, 0));
+        page.add(h);
+
+        for (Module m : Vanilla.MODULES.byCategory(c)) {
+            ModuleCard card = new ModuleCard(m);
+            card.setAlignmentX(Component.LEFT_ALIGNMENT);
+            card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+            page.add(card);
+            page.add(Box.createVerticalStrut(8));
         }
-        d.setContentPane(new JScrollPane(body));
-        d.setVisible(true);
+        page.add(Box.createVerticalGlue());
+
+        JScrollPane sc = new JScrollPane(page);
+        sc.setBorder(null);
+        sc.getViewport().setBackground(Theme.BG);
+        sc.getVerticalScrollBar().setUnitIncrement(14);
+
+        JPanel wrap = new JPanel(new BorderLayout());
+        wrap.setBackground(Theme.BG);
+        wrap.add(sc, BorderLayout.CENTER);
+        return wrap;
+    }
+
+    private void select(Category c) {
+        if (c == current) return;
+        current = c;
+        swapPage(c);
+        if (frame != null) frame.repaint();
+    }
+
+    private void swapPage(Category c) {
+        rightPane.removeAll();
+        rightPane.add(pages.get(c), BorderLayout.CENTER);
+        rightPane.revalidate();
+        rightPane.repaint();
     }
 }

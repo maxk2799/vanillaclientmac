@@ -24,6 +24,8 @@ public final class ModuleManager {
         add(new AntiKnockback());
         add(new LeftClicker());
         add(new TriggerBot());
+        add(new AutoDetap());
+        add(new AutoDoubleHand());
 
         // cpvp
         add(new AutoCrystal());
