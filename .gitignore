@@ -1,0 +1,25 @@
+# build artifacts
+build/
+.gradle/
+out/
+dist/
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.project
+.classpath
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# local secrets / user cache
+**/key.properties
+*.local

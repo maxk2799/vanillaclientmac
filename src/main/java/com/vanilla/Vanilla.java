@@ -1,0 +1,92 @@
+package com.vanilla;
+
+import com.vanilla.auth.KeySystem;
+import com.vanilla.event.EventBus;
+import com.vanilla.event.impl.RenderEvent;
+import com.vanilla.event.impl.UpdateEvent;
+import com.vanilla.gui.ClickGUI;
+import com.vanilla.hook.MinecraftAccess;
+import com.vanilla.hook.PacketHook;
+import com.vanilla.module.ModuleManager;
+
+/**
+ * Root client singleton. Everything lives behind this — module manager, event
+ * bus, mc access. ASM-patched methods call into the static hook methods here
+ * so the deeper classes stay loosely coupled.
+ */
+public final class Vanilla {
+
+    public static final String NAME    = "Vanilla";
+    public static final String VERSION = "1.0.0";
+    public static final String TARGET_MC = "26.4 (Deep Freeze)";
+
+    public static final EventBus      EVENTS    = new EventBus();
+    public static final ModuleManager MODULES   = new ModuleManager();
+    public static final ClickGUI      GUI       = new ClickGUI();
+    public static final KeySystem     KEYSYSTEM = new KeySystem();
+
+    private static volatile boolean booted = false;
+    private static volatile boolean alive  = true;
+
+    private Vanilla() {}
+
+    public static void boot() {
+        if (booted) return;
+        booted = true;
+        System.out.println("[vanilla] " + NAME + " " + VERSION + " booting (target " + TARGET_MC + ")");
+        try {
+            // Wait until Minecraft's main instance exists before we introspect
+            // it — the agent can race the game loop on first attach.
+            MinecraftAccess.awaitReady(15_000L);
+            MODULES.initialise();
+            PacketHook.installChannelInterceptor();
+            GUI.initialise();
+            KEYSYSTEM.loadQuiet(); // present but inactive — see KeySystem.java
+            System.out.println("[vanilla] boot complete. modules=" + MODULES.all().size());
+        } catch (Throwable t) {
+            System.err.println("[vanilla] boot failed: " + t);
+            t.printStackTrace();
+        }
+    }
+
+    public static void onClientTick() {
+        if (!alive) return;
+        try {
+            EVENTS.post(UpdateEvent.PRE);
+            MODULES.tick();
+            EVENTS.post(UpdateEvent.POST);
+        } catch (Throwable t) {
+            System.err.println("[vanilla] tick err: " + t);
+        }
+    }
+
+    public static void onRender() {
+        if (!alive) return;
+        try {
+            EVENTS.post(RenderEvent.INSTANCE);
+            GUI.render();
+        } catch (Throwable t) {
+            // render path swallows — crashing the render loop crashes MC
+        }
+    }
+
+    public static boolean isAlive() { return alive; }
+
+    /**
+     * Called by the Kill module. Flips the global alive flag, unregisters all
+     * modules, wipes the netty handlers, then asks the transformer to revert
+     * patched classes to their originals via Instrumentation.retransform.
+     */
+    public static void die() {
+        alive = false;
+        try {
+            MODULES.disableAll();
+            PacketHook.uninstall();
+            GUI.dispose();
+            com.vanilla.agent.Revert.revertAll();
+            System.out.println("[vanilla] killed. nothing left behind.");
+        } catch (Throwable t) {
+            System.err.println("[vanilla] die err: " + t);
+        }
+    }
+}

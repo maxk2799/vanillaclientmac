@@ -1,0 +1,105 @@
+Vanilla Client — build & run
+================================
+
+Target: Minecraft Java Edition 26.x (26.4 "Deep Freeze" and newer).
+Shape-based detection means minor Mojang reshuffles across the 26.x line
+don't break anything until they rearrange the Netty pipeline or
+MinecraftClient.
+
+Supported launchers (all auto-detected):
+  - Mojang official launcher
+  - Modrinth Launcher (Theseus)
+  - PrismLauncher / MultiMC
+  - GDLauncher, ATLauncher, CurseForge
+  - Lunar / Badlion (via vanilla main class)
+  - Fabric, Quilt, Forge, NeoForge
+
+Supported hosts:
+  - Windows 10/11 x64
+  - macOS 12+ (Intel + Apple Silicon)
+  - Linux (jpackage deb target; fat jar works anywhere)
+
+Requirements
+------------
+  - JDK 21 or newer on PATH. The Attach API needs a JDK, not a JRE.
+    Set JAVA_HOME to the JDK install.
+  - Windows installer EXE output: WiX v3 on PATH.
+  - macOS DMG output: nothing extra; Xcode command-line tools help if you
+    want notarisation.
+
+Build the jar (fast, any host)
+------------------------------
+  Windows:  gradlew.bat fatJar
+  macOS:    ./gradlew fatJar
+  → build/libs/vanilla-all-1.0.0.jar
+
+Alternative, no Gradle needed:
+  Windows:  build.bat
+  (On mac, use gradlew — javac direct is simpler with gradle wrapper.)
+
+Build the portable app-image (no WiX/no DMG tooling)
+----------------------------------------------------
+  gradlew appImage
+  → build/dist/Vanilla/    (full folder with bundled JRE and the daemon exe)
+
+Build the native installer
+--------------------------
+  gradlew installer
+   - On Windows   → build/dist/Vanilla-1.0.0.exe   (WiX v3 required)
+   - On macOS     → build/dist/Vanilla-1.0.0.dmg
+   - On Linux     → build/dist/vanilla_1.0.0_amd64.deb
+
+Extra mac target:
+  gradlew pkg    → build/dist/Vanilla-1.0.0.pkg
+                  (installer with scripts, best for LaunchAgent setup)
+
+Portable install paths
+----------------------
+After `gradlew fatJar`:
+  Windows:  install.ps1    (startup shortcut → javaw -jar vanilla.jar)
+  macOS:    ./install.sh   (LaunchAgent → autostart on login; shows in menu bar)
+  uninstall: uninstall.ps1 / uninstall.sh
+
+One-shot (no install):
+  java -jar build/libs/vanilla-all-1.0.0.jar
+
+How injection works
+-------------------
+The daemon lives in the system tray (menu bar on mac). Every 1.5 s it lists
+local JVMs via the Attach API and looks for Minecraft fingerprints — main
+class, class path, and sun.java.command — across all known launchers.
+When it finds a match it calls VirtualMachine.loadAgent(vanilla.jar) and
+the jar's Agent-Class manifest entry hands us an Instrumentation reference
+inside Minecraft's JVM. We register an ASM transformer that patches the
+tick loop, the Netty ClientConnection, and the game renderer; then we boot
+the module manager on a daemon thread.
+
+Nothing is written into .minecraft/mods. No launcher profile is modified.
+Fabric / Forge / mod-menu / server mod-handshake don't see anything because
+there's no mod metadata to see — we live purely as patched bytecode inside
+Minecraft's live JVM.
+
+In game
+-------
+  F9    toggle the Click GUI (Swing frame, always on top)
+  End   trigger the Kill module — tears the client out of the JVM. ASM-patched
+        classes are reverted to original bytes via Instrumentation.redefine.
+
+Key system
+----------
+Scaffolded in src/main/java/com/vanilla/auth/KeySystem.java. The ACTIVE flag
+is false until flipped, at which point the HTTP flow and config cache go live:
+  Windows: %APPDATA%\Vanilla\key.properties
+  macOS:   ~/Library/Application Support/Vanilla/key.properties
+Shape:  POST key, hwid, version → { valid, expires, tier }
+
+Notes & gotchas
+---------------
+- 1.21.11 was never released. The 1.21 line topped out at 1.21.9 before
+  Mojang switched to year-based versioning in 2026. Current latest is 26.4.
+- Mac: the tray icon sits in the top-right menu bar. The Swing click-gui
+  frame is always-on-top so it floats over the game.
+- The Attach API cross-process is same-user only on both OSes. If Minecraft
+  runs under a different user account (uncommon), the daemon won't see it.
+- On mac, Gatekeeper may warn on first run of an unsigned jpackage build.
+  System Settings → Privacy & Security → "Open Anyway."
