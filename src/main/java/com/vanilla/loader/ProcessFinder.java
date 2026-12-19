@@ -45,6 +45,10 @@ public final class ProcessFinder {
             "org.prismlauncher.launcher.impl.StandardLauncher",
             // lunar
             "com.moonsworth.launcher",
+            // tlauncher
+            "org.tlauncher",
+            "net.minecraft.client.Minecraft",
+            "tlauncher",
             // common fingerprints in the command line even when main is wrapped
             "minecraftforge",
             "net.minecraft.client",
