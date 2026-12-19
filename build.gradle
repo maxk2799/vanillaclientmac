@@ -4,7 +4,9 @@ plugins {
 }
 
 group = 'com.vanilla'
-version = '1.0.0'
+// -PreleaseVersion=X on the gradle command line overrides this default
+// (used by the release workflow so the built jar name matches the git tag).
+version = project.hasProperty('releaseVersion') ? project.property('releaseVersion') : '1.0.0'
 
 java {
     sourceCompatibility = JavaVersion.VERSION_21

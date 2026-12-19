@@ -39,11 +39,25 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\WiX Toolset v3.14\bin"
           Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\WiX Toolset v3.11\bin"
 
+      - name: Derive release version from tag
+        id: ver
+        shell: bash
+        run: |
+          # ref_name is e.g. "v1.0.9" on tag push, or branch name otherwise.
+          RAW="${GITHUB_REF_NAME}"
+          VER="${RAW#v}"
+          [ -z "$VER" ] && VER="0.0.0"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "jarname=vanilla-all-$VER.jar" >> "$GITHUB_OUTPUT"
+          echo "[vanilla] building version=$VER"
+
       - name: Build fat jar (gradle)
         shell: bash
         run: |
           gradle wrapper --gradle-version 8.10
-          ./gradlew fatJar --no-daemon
+          ./gradlew fatJar --no-daemon -PreleaseVersion=${{ steps.ver.outputs.version }}
+          # gradle emits vanilla-all-<version>.jar; make sure it exists
+          ls build/libs/
 
       - name: Build native installer via jpackage
         shell: bash
@@ -58,16 +72,17 @@ jobs:
           jpackage \
             --type ${{ matrix.jpackage_type }} \
             --name Vanilla \
-            --app-version 1.0.0 \
+            --app-version ${{ steps.ver.outputs.version }} \
             --vendor Vanilla \
             --description "Vanilla Client" \
             --dest build/dist \
             --input build/libs \
-            --main-jar vanilla-all-1.0.0.jar \
+            --main-jar ${{ steps.ver.outputs.jarname }} \
             --main-class com.vanilla.loader.Loader \
             --add-modules java.base,java.desktop,java.management,java.net.http,jdk.attach,jdk.management,jdk.unsupported \
             --java-options -Xms64m \
             --java-options -Xmx256m \
+            --java-options -Dvanilla.version=${{ steps.ver.outputs.version }} \
             $EXTRA
 
       - name: Build portable app-image (windows only, fallback for users where the installer misbehaves)
@@ -77,18 +92,18 @@ jobs:
           jpackage \
             --type app-image \
             --name Vanilla \
-            --app-version 1.0.0 \
+            --app-version ${{ steps.ver.outputs.version }} \
             --vendor Vanilla \
             --description "Vanilla Client" \
             --dest build/portable \
             --input build/libs \
-            --main-jar vanilla-all-1.0.0.jar \
+            --main-jar ${{ steps.ver.outputs.jarname }} \
             --main-class com.vanilla.loader.Loader \
             --add-modules java.base,java.desktop,java.management,java.net.http,jdk.attach,jdk.management,jdk.unsupported \
             --java-options -Xms64m \
-            --java-options -Xmx256m
-          # zip the folder so one asset = one download
-          cd build/portable && 7z a -tzip -mx=5 "../dist/Vanilla-portable-windows-x64.zip" Vanilla
+            --java-options -Xmx256m \
+            --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
+          cd build/portable && 7z a -tzip -mx=5 "../dist/Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" Vanilla
 
       - name: Stage release helpers (windows only)
         if: matrix.os == 'windows-latest'
@@ -118,8 +133,8 @@ jobs:
           path: |
             ${{ matrix.asset_glob }}
             build/dist/*.sha256
-            build/dist/Vanilla-portable-windows-x64.zip
-            build/libs/vanilla-all-1.0.0.jar
+            build/dist/Vanilla-portable-windows-x64-*.zip
+            build/libs/vanilla-all-*.jar
             build/dist/UNINSTALL.bat
             build/dist/CLEANER.bat
           if-no-files-found: ignore

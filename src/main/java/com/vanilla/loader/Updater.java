@@ -29,7 +29,9 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class Updater {
 
     public static final String REPO    = "toywolfjama/VanillaClient";
-    public static final String VERSION = "1.0.5";
+    // Injected at package time via jpackage --java-options -Dvanilla.version=...
+    // Falls back to "dev" when run from a plain `java -jar` without the flag.
+    public static final String VERSION = System.getProperty("vanilla.version", "dev");
     private static final String API    = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String PAGE   = "https://github.com/" + REPO + "/releases/latest";
 
