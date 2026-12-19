@@ -23,3 +23,10 @@ desktop.ini
 # local secrets / user cache
 **/key.properties
 *.local
+_token.txt
+_probe.txt
+_create.json
+_payload.json
+_gh.json
+_gh.zip
+_ghpkg/
