@@ -25,6 +25,7 @@ desktop.ini
 *.local
 _token.txt
 _probe.txt
+_done.txt
 _create.json
 _payload.json
 _gh.json
