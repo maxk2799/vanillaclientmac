@@ -33,19 +33,22 @@ public final class Vanilla {
     public static void boot() {
         if (booted) return;
         booted = true;
-        System.out.println("[vanilla] " + NAME + " " + VERSION + " booting (target " + TARGET_MC + ")");
+        com.vanilla.loader.Log.init();
+        com.vanilla.loader.Log.info(NAME + " " + VERSION + " booting (target " + TARGET_MC + ")");
         try {
-            // Wait until Minecraft's main instance exists before we introspect
-            // it — the agent can race the game loop on first attach.
             MinecraftAccess.awaitReady(15_000L);
             MODULES.initialise();
             PacketHook.installChannelInterceptor();
             GUI.initialise();
-            KEYSYSTEM.loadQuiet(); // present but inactive — see KeySystem.java
-            System.out.println("[vanilla] boot complete. modules=" + MODULES.all().size());
+            KEYSYSTEM.loadQuiet();
+            com.vanilla.loader.Log.info("boot complete, modules=" + MODULES.all().size());
+            // in-MC popup so you *know* the agent is live
+            com.vanilla.gui.Overlay.flash("VANILLA HOOKED",
+                    MODULES.all().size() + " modules loaded — Right Shift for menu", 4000);
         } catch (Throwable t) {
-            System.err.println("[vanilla] boot failed: " + t);
-            t.printStackTrace();
+            com.vanilla.loader.Log.error("boot failed", t);
+            com.vanilla.gui.Overlay.flash("VANILLA — BOOT ERROR",
+                    t.getClass().getSimpleName() + ": " + t.getMessage(), 8000);
         }
     }
 

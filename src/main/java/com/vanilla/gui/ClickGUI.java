@@ -34,7 +34,11 @@ public final class ClickGUI {
 
     private void installHotkey() {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e -> {
-            if (e.getID() == java.awt.event.KeyEvent.KEY_PRESSED && e.getKeyCode() == java.awt.event.KeyEvent.VK_F9) {
+            if (e.getID() != java.awt.event.KeyEvent.KEY_PRESSED) return false;
+            // Right Shift only — ignore the left-side shift so chat / sneak binds
+            // don't pop the menu.
+            if (e.getKeyCode() == java.awt.event.KeyEvent.VK_SHIFT
+                    && e.getKeyLocation() == java.awt.event.KeyEvent.KEY_LOCATION_RIGHT) {
                 toggle();
             }
             return false;
@@ -52,7 +56,7 @@ public final class ClickGUI {
     }
 
     private void buildFrame() {
-        frame = new JFrame("Vanilla " + Vanilla.VERSION + " — " + Vanilla.TARGET_MC);
+        frame = new JFrame("Vanilla " + Vanilla.VERSION + " — " + Vanilla.TARGET_MC + " — Right Shift to toggle");
         frame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
         frame.setSize(640, 420);
         frame.setLocationRelativeTo(null);
