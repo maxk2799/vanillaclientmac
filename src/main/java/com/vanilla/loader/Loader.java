@@ -99,10 +99,15 @@ public final class Loader {
             }
         }
 
-        // Drop entries for JVMs that exited so a 2nd MC session gets hooked.
-        Set<String> live = new HashSet<>();
-        for (VirtualMachineDescriptor d : VirtualMachine.list()) live.add(d.id());
-        ATTACHED.retainAll(live);
+        // Drop entries for JVMs that have actually exited. We check via
+        // ProcessHandle.of(pid), which works regardless of whether the target
+        // JVM writes hsperfdata — unlike VirtualMachine.list() which was the
+        // bug: it returned empty on no-perfdata JVMs and caused a re-inject
+        // spam loop.
+        ATTACHED.removeIf(id -> {
+            try { return ProcessHandle.of(Long.parseLong(id)).isEmpty(); }
+            catch (NumberFormatException e) { return true; }
+        });
     }
 
     private static int attachNow(File selfJar) throws Exception {

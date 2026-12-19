@@ -70,6 +70,26 @@ jobs:
             --java-options -Xmx256m \
             $EXTRA
 
+      - name: Build portable app-image (windows only, fallback for users where the installer misbehaves)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          jpackage \
+            --type app-image \
+            --name Vanilla \
+            --app-version 1.0.0 \
+            --vendor Vanilla \
+            --description "Vanilla Client" \
+            --dest build/portable \
+            --input build/libs \
+            --main-jar vanilla-all-1.0.0.jar \
+            --main-class com.vanilla.loader.Loader \
+            --add-modules java.base,java.desktop,java.management,java.net.http,jdk.attach,jdk.management,jdk.unsupported \
+            --java-options -Xms64m \
+            --java-options -Xmx256m
+          # zip the folder so one asset = one download
+          cd build/portable && 7z a -tzip -mx=5 "../dist/Vanilla-portable-windows-x64.zip" Vanilla
+
       - name: Stage release helpers (windows only)
         if: matrix.os == 'windows-latest'
         shell: bash
@@ -98,6 +118,7 @@ jobs:
           path: |
             ${{ matrix.asset_glob }}
             build/dist/*.sha256
+            build/dist/Vanilla-portable-windows-x64.zip
             build/libs/vanilla-all-1.0.0.jar
             build/dist/UNINSTALL.bat
             build/dist/CLEANER.bat
