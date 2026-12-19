@@ -15,8 +15,8 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            jpackage_type: exe
-            asset_glob: "build/dist/*.exe"
+            jpackage_type: app-image
+            asset_glob: "build/dist/Vanilla-portable-windows-x64-*.zip"
           - os: macos-latest
             jpackage_type: dmg
             asset_glob: "build/dist/*.dmg"
@@ -29,15 +29,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-
-      - name: Install WiX 3 (windows only — jpackage --type exe needs it)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          choco install wixtoolset --yes --no-progress
-          # ensure the wix bin dir is on PATH for the rest of the job
-          Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\WiX Toolset v3.14\bin"
-          Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\WiX Toolset v3.11\bin"
 
       - name: Derive release version from tag
         id: ver
@@ -59,14 +50,12 @@ jobs:
           # gradle emits vanilla-all-<version>.jar; make sure it exists
           ls build/libs/
 
-      - name: Build native installer via jpackage
+      - name: Build app-image (jpackage)
         shell: bash
         run: |
           mkdir -p build/dist
           EXTRA=""
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            EXTRA="--win-dir-chooser --win-menu --win-menu-group Vanilla --win-shortcut --win-per-user-install"
-          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
             EXTRA="--mac-package-name Vanilla --mac-package-identifier com.vanilla.client"
           fi
           jpackage \
@@ -85,25 +74,12 @@ jobs:
             --java-options -Dvanilla.version=${{ steps.ver.outputs.version }} \
             $EXTRA
 
-      - name: Build portable app-image (windows only, fallback for users where the installer misbehaves)
+      - name: Zip windows app-image as portable release
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
-          jpackage \
-            --type app-image \
-            --name Vanilla \
-            --app-version ${{ steps.ver.outputs.version }} \
-            --vendor Vanilla \
-            --description "Vanilla Client" \
-            --dest build/portable \
-            --input build/libs \
-            --main-jar ${{ steps.ver.outputs.jarname }} \
-            --main-class com.vanilla.loader.Loader \
-            --add-modules java.base,java.desktop,java.management,java.net.http,jdk.attach,jdk.management,jdk.unsupported \
-            --java-options -Xms64m \
-            --java-options -Xmx256m \
-            --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
-          cd build/portable && 7z a -tzip -mx=5 "../dist/Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" Vanilla
+          cd build/dist && 7z a -tzip -mx=5 "Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" Vanilla
+          ls -la
 
       - name: Stage release helpers (windows only)
         if: matrix.os == 'windows-latest'

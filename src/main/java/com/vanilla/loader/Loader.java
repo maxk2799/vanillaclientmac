@@ -29,6 +29,15 @@ public final class Loader {
 
     public static void main(String[] args) throws Exception {
         Log.init();
+
+        // --uninstall path: triggered from Add/Remove Programs
+        for (String a : args) if ("--uninstall".equals(a)) { SelfInstaller.uninstallAndExit(); return; }
+
+        // first-run self-install dialog (unless --no-install / --daemon)
+        boolean skipInstall = false;
+        for (String a : args) if ("--no-install".equals(a) || "--daemon".equals(a)) skipInstall = true;
+        if (!skipInstall && SelfInstaller.maybeInstall()) return;
+
         boolean once = args.length > 0 && args[0].equals("--once");
         File selfJar = currentJar();
         Log.info("daemon starting — jar=" + selfJar.getAbsolutePath());
