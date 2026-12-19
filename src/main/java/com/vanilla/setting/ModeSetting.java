@@ -19,9 +19,11 @@ public final class ModeSetting extends Setting<String> {
     /** Warn when the current mode is one of the risky ones. */
     public ModeSetting warnModes(String msg, String... riskyModes) {
         List<String> risky = Arrays.asList(riskyModes);
-        warn(v -> v != null && risky.contains(v) ? msg : null);
+        super.warn(v -> v != null && risky.contains(v) ? msg : null);
         return this;
     }
+
+    @Override public ModeSetting warn(Function<String, String> fn) { super.warn(fn); return this; }
 
     @Override public String serialize() { return value; }
     @Override public void deserialize(String raw) { if (modes.contains(raw)) value = raw; }

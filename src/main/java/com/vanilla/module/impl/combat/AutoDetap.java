@@ -42,7 +42,7 @@ public final class AutoDetap extends Module {
                                              .warnWhen(false, "unlocks preset tuning — may be detectable"));
 
     private final NumberSetting  tapMs  = add(new NumberSetting("tapMs", 100.0, 0.0, 300.0, 5.0)
-                                             .warnAbove(0.0, "zero ms = instant-detap, flagged"));
+                                             .warn(v -> v < 40 ? "below 40ms = instant-detap, flagged by Vulcan" : null));
 
     private final Consumer<PacketEvent> listener = e -> {
         if (e.direction != PacketEvent.Direction.OUTGOING) return;

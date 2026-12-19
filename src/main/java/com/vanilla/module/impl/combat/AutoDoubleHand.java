@@ -28,7 +28,7 @@ public final class AutoDoubleHand extends Module {
 
     private final ModeSetting    mode   = add(new ModeSetting("trigger", "onHit", "onHit", "onDetap", "always"));
     private final NumberSetting  cooldownMs = add(new NumberSetting("cooldownMs", 120.0, 60.0, 500.0, 10.0)
-                                                 .warnAbove(0.0, "below 60ms is flagged by Vulcan").warn(v -> v < 60 ? "below 60ms is flagged" : null));
+                                                 .warn(v -> v < 80 ? "below 80ms is flagged by Vulcan" : null));
     private final BooleanSetting legit  = add(new BooleanSetting("legitMode", true)
                                               .warnWhen(false, "faster swaps = detectable click-flood"));
 

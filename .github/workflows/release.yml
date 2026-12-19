@@ -1,0 +1,96 @@
+name: release
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_glob: "build/dist/Vanilla/**"
+            artifact_name: Vanilla-windows-x64
+            jpackage_type: app-image
+          - os: macos-latest
+            artifact_glob: "build/dist/*.dmg"
+            artifact_name: Vanilla-macos
+            jpackage_type: dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build fat jar (gradle)
+        shell: bash
+        run: |
+          # init the wrapper on the fly so we don't need gradlew in the repo
+          gradle wrapper --gradle-version 8.10
+          ./gradlew fatJar --no-daemon
+
+      - name: Build native image via jpackage
+        shell: bash
+        run: |
+          mkdir -p build/dist
+          jpackage \
+            --type ${{ matrix.jpackage_type }} \
+            --name Vanilla \
+            --app-version 1.0.0 \
+            --vendor Vanilla \
+            --description "Vanilla Client" \
+            --dest build/dist \
+            --input build/libs \
+            --main-jar vanilla-all-1.0.0.jar \
+            --main-class com.vanilla.loader.Loader \
+            --java-options -Xms64m \
+            --java-options -Xmx256m
+
+      - name: Zip Windows app-image
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path build/dist/Vanilla/* -DestinationPath build/dist/Vanilla-windows-x64.zip
+
+      - name: Upload build artifacts (temp)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            build/libs/vanilla-all-1.0.0.jar
+            build/dist/Vanilla-windows-x64.zip
+            build/dist/*.dmg
+          if-no-files-found: ignore
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List
+        run: ls -R dist
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/**
+          generate_release_notes: true
+          draft: false
+          prerelease: false
