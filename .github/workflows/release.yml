@@ -15,13 +15,11 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact_glob: "build/dist/Vanilla/**"
-            artifact_name: Vanilla-windows-x64
-            jpackage_type: app-image
+            jpackage_type: exe
+            asset_glob: "build/dist/*.exe"
           - os: macos-latest
-            artifact_glob: "build/dist/*.dmg"
-            artifact_name: Vanilla-macos
             jpackage_type: dmg
+            asset_glob: "build/dist/*.dmg"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,14 +33,19 @@ jobs:
       - name: Build fat jar (gradle)
         shell: bash
         run: |
-          # init the wrapper on the fly so we don't need gradlew in the repo
           gradle wrapper --gradle-version 8.10
           ./gradlew fatJar --no-daemon
 
-      - name: Build native image via jpackage
+      - name: Build native installer via jpackage
         shell: bash
         run: |
           mkdir -p build/dist
+          EXTRA=""
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            EXTRA="--win-dir-chooser --win-menu --win-menu-group Vanilla --win-shortcut --win-per-user-install"
+          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
+            EXTRA="--mac-package-name Vanilla --mac-package-identifier com.vanilla.client"
+          fi
           jpackage \
             --type ${{ matrix.jpackage_type }} \
             --name Vanilla \
@@ -54,23 +57,16 @@ jobs:
             --main-jar vanilla-all-1.0.0.jar \
             --main-class com.vanilla.loader.Loader \
             --java-options -Xms64m \
-            --java-options -Xmx256m
+            --java-options -Xmx256m \
+            $EXTRA
 
-      - name: Zip Windows app-image
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          Compress-Archive -Path build/dist/Vanilla/* -DestinationPath build/dist/Vanilla-windows-x64.zip
-
-      - name: Upload build artifacts (temp)
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
+          name: installer-${{ matrix.os }}
           path: |
+            ${{ matrix.asset_glob }}
             build/libs/vanilla-all-1.0.0.jar
-            build/dist/Vanilla-windows-x64.zip
-            build/dist/*.dmg
-          if-no-files-found: ignore
 
   release:
     needs: build
