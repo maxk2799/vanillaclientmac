@@ -124,15 +124,17 @@ public final class ControlPanel {
         name.setForeground(Theme.TEXT);
         name.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 22));
 
-        JLabel sub = new JLabel("  v" + Updater.VERSION);
-        sub.setForeground(Theme.TEXT_MUTED);
-        sub.setFont(Theme.SMALL);
+        versionLabel = new JLabel("  v" + Updater.VERSION + "  •  " + Updater.statusMsg());
+        versionLabel.setForeground(Theme.TEXT_MUTED);
+        versionLabel.setFont(Theme.SMALL);
 
         row.add(logo);
         row.add(name);
-        row.add(sub);
+        row.add(versionLabel);
         return row;
     }
+
+    private JLabel versionLabel;
 
     // -------- status pill --------
 
@@ -208,7 +210,22 @@ public final class ControlPanel {
 
         JPanel links = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 0));
         links.setOpaque(false);
-        links.add(linkLabel("update",   Updater::check));
+        links.add(linkLabel("update", () -> {
+            // run a fresh check then either apply (if update found) or open
+            // the release page (if not / if API failed / if private repo).
+            new Thread(() -> {
+                Updater.check();
+                SwingUtilities.invokeLater(() -> {
+                    if (Updater.status() == Updater.Status.UPDATE_AVAILABLE
+                            && Updater.pending() != null
+                            && Updater.pending().exeUrl != null) {
+                        Updater.applyPending();
+                    } else {
+                        Updater.applyPending(); // fallback: opens release page
+                    }
+                });
+            }, "vanilla-update-click").start();
+        }));
         links.add(dim(" · "));
         links.add(linkLabel("logs",     this::openLogWindow));
         links.add(dim(" · "));
@@ -360,6 +377,17 @@ public final class ControlPanel {
         statusLabel.setForeground(hooked ? Theme.TEXT : Theme.TEXT_DIM);
         statusDot.setState(hooked);
         statusDot.repaint();
+
+        if (versionLabel != null) {
+            Color c = switch (Updater.status()) {
+                case UPDATE_AVAILABLE -> Theme.WARN;
+                case UP_TO_DATE       -> Theme.ACCENT;
+                case CHECK_FAILED     -> Theme.DANGER;
+                default               -> Theme.TEXT_MUTED;
+            };
+            versionLabel.setText("  v" + Updater.VERSION + "  •  " + Updater.statusMsg());
+            versionLabel.setForeground(c);
+        }
     }
 
     private void refreshLogs() {

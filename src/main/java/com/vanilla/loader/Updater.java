@@ -35,9 +35,17 @@ public final class Updater {
     private static final String API    = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String PAGE   = "https://github.com/" + REPO + "/releases/latest";
 
-    private static final AtomicReference<Release> PENDING = new AtomicReference<>();
+    public enum Status { UNKNOWN, UP_TO_DATE, UPDATE_AVAILABLE, CHECK_FAILED }
 
-    public static Release pending() { return PENDING.get(); }
+    private static final AtomicReference<Release> PENDING = new AtomicReference<>();
+    private static volatile Status STATUS = Status.UNKNOWN;
+    private static volatile String LATEST_TAG = null;
+    private static volatile String STATUS_MSG = "not checked yet";
+
+    public static Release pending()    { return PENDING.get(); }
+    public static Status  status()     { return STATUS; }
+    public static String  statusMsg()  { return STATUS_MSG; }
+    public static String  latestTag()  { return LATEST_TAG; }
 
     public static void checkInBackground() {
         new Thread(Updater::check, "vanilla-updater").start();
@@ -46,19 +54,41 @@ public final class Updater {
     public static void check() {
         try {
             Release r = fetchLatest();
-            if (r == null) { Log.warn("update check: no release info (private repo?)"); return; }
-            if (!isNewer(r.tag, VERSION)) { Log.info("update check: already on latest (" + VERSION + ")"); return; }
+            if (r == null) {
+                STATUS = Status.CHECK_FAILED;
+                STATUS_MSG = "couldn't reach the releases API (private repo or offline)";
+                Log.warn("update check: " + STATUS_MSG);
+                return;
+            }
+            LATEST_TAG = r.tag;
+            if (!isNewer(r.tag, VERSION)) {
+                STATUS = Status.UP_TO_DATE;
+                STATUS_MSG = "up to date";
+                Log.info("update check: already on latest (" + VERSION + ")");
+                return;
+            }
+            STATUS = Status.UPDATE_AVAILABLE;
+            STATUS_MSG = "v" + r.tag + " available (you have v" + VERSION + ")";
             PENDING.set(r);
             Toast.info("Vanilla — update available",
-                    "v" + r.tag + " is out (you have " + VERSION + "). Right-click tray → Update now.");
+                    "v" + r.tag + " is out. Open the launcher → Update.");
         } catch (Throwable t) {
+            STATUS = Status.CHECK_FAILED;
+            STATUS_MSG = t.getClass().getSimpleName();
             Log.error("update check failed", t);
         }
     }
 
+    /** Always does something. If a direct download URL is known, downloads +
+     *  verifies + runs. Otherwise opens the release page in the browser so
+     *  the user can grab it manually (needed for private repos). */
     public static void applyPending() {
         Release r = PENDING.get();
-        if (r == null) { Toast.warn("Vanilla", "No pending update."); return; }
+        if (r == null) {
+            Toast.info("Vanilla", "Opening releases page in browser...");
+            openPageInBrowser();
+            return;
+        }
         if (r.exeUrl == null) { openPageInBrowser(); return; }
 
         new Thread(() -> {
