@@ -41,6 +41,8 @@ public final class Loader {
         installTray(selfJar);
         Toast.info("Vanilla", "Daemon is running. Launch Minecraft 26.4 — I'll inject automatically.");
 
+        Updater.checkInBackground();
+
         //noinspection InfiniteLoopStatement
         while (true) {
             if (enabled) scanAndAttach(selfJar);
@@ -144,6 +146,24 @@ public final class Loader {
                 try { Desktop.getDesktop().open(new File(Log.path())); } catch (Exception ignored) {}
             });
             menu.add(openLog);
+
+            menu.addSeparator();
+
+            MenuItem checkUpd = new MenuItem("Check for updates");
+            checkUpd.addActionListener(e -> Updater.check());
+            menu.add(checkUpd);
+
+            MenuItem applyUpd = new MenuItem("Update now");
+            applyUpd.addActionListener(e -> {
+                if (Updater.pending() == null) {
+                    Toast.info("Vanilla", "No pending update. Hit 'Check for updates' first.");
+                } else Updater.applyPending();
+            });
+            menu.add(applyUpd);
+
+            MenuItem keyItem = new MenuItem("Enter key... (coming soon)");
+            keyItem.setEnabled(false);
+            menu.add(keyItem);
 
             MenuItem about = new MenuItem("About");
             about.addActionListener(e ->
