@@ -41,14 +41,44 @@ public final class Vanilla {
             PacketHook.installChannelInterceptor();
             GUI.initialise();
             KEYSYSTEM.loadQuiet();
+            // Retransform MC classes that are already loaded by the time we
+            // attached. The transformer only auto-fires on class loading,
+            // and MC's Keyboard / MinecraftClient / renderer / connection
+            // are loaded long before a pid-scan attach reaches us.
+            retransformAlreadyLoaded();
             com.vanilla.loader.Log.info("boot complete, modules=" + MODULES.all().size());
-            // in-MC popup so you *know* the agent is live
             com.vanilla.gui.Overlay.flash("VANILLA HOOKED",
-                    MODULES.all().size() + " modules loaded — Right Shift for menu", 4000);
+                    MODULES.all().size() + " modules loaded — Shift to open menu", 4000);
         } catch (Throwable t) {
             com.vanilla.loader.Log.error("boot failed", t);
             com.vanilla.gui.Overlay.flash("VANILLA — BOOT ERROR",
                     t.getClass().getSimpleName() + ": " + t.getMessage(), 8000);
+        }
+    }
+
+    private static void retransformAlreadyLoaded() {
+        try {
+            java.lang.instrument.Instrumentation inst = com.vanilla.agent.VanillaAgent.INSTRUMENTATION;
+            if (inst == null) return;
+            java.util.List<Class<?>> targets = new java.util.ArrayList<>();
+            for (Class<?> c : inst.getAllLoadedClasses()) {
+                String n = c.getName();
+                if (n.startsWith("java.") || n.startsWith("jdk.")
+                        || n.startsWith("sun.") || n.startsWith("com.vanilla.")
+                        || n.startsWith("io.netty.") || n.startsWith("org.lwjgl.")
+                        || n.startsWith("com.mojang.")) continue;
+                // shape-based: our Transformer decides per-class. We just hand
+                // the suspects (anything in net.minecraft and friends) over.
+                if (!n.startsWith("net.minecraft.") && !n.contains(".client.")
+                        && !n.endsWith("Keyboard") && !n.endsWith("KeyboardHandler")) continue;
+                if (inst.isModifiableClass(c)) targets.add(c);
+            }
+            if (!targets.isEmpty()) {
+                com.vanilla.loader.Log.info("retransforming " + targets.size() + " already-loaded classes");
+                inst.retransformClasses(targets.toArray(new Class[0]));
+            }
+        } catch (Throwable t) {
+            com.vanilla.loader.Log.error("retransform failed", t);
         }
     }
 

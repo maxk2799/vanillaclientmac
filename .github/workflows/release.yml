@@ -68,10 +68,11 @@ jobs:
             --input build/libs \
             --main-jar ${{ steps.ver.outputs.jarname }} \
             --main-class com.vanilla.loader.Loader \
-            --add-modules java.base,java.desktop,java.management,java.net.http,jdk.attach,jdk.management,jdk.unsupported \
+            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
             --java-options -Xms64m \
             --java-options -Xmx256m \
             --java-options -Dvanilla.version=${{ steps.ver.outputs.version }} \
+            --java-options -Dhttps.protocols=TLSv1.3,TLSv1.2 \
             $EXTRA
 
       - name: Zip windows app-image as portable release

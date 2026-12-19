@@ -20,8 +20,9 @@ public final class KeyBridge {
     public static void onKey(int glfwKey, int action) {
         if (action != 1) return;
 
-        // GLFW_KEY_RIGHT_SHIFT = 344 — open/close click GUI
-        if (glfwKey == 344) {
+        // Either shift opens/closes the click GUI.
+        // GLFW_KEY_LEFT_SHIFT = 340, GLFW_KEY_RIGHT_SHIFT = 344
+        if (glfwKey == 340 || glfwKey == 344) {
             try { Vanilla.GUI.toggle(); } catch (Throwable ignored) {}
             return;
         }
