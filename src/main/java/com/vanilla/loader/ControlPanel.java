@@ -79,7 +79,13 @@ public final class ControlPanel {
         root.add(buildBrand());
         root.add(Box.createVerticalStrut(18));
         root.add(buildStatusPill());
-        root.add(Box.createVerticalStrut(18));
+        root.add(Box.createVerticalStrut(6));
+        detailLabel = new JLabel(InjectState.message, SwingConstants.CENTER);
+        detailLabel.setFont(Theme.SMALL);
+        detailLabel.setForeground(Theme.TEXT_MUTED);
+        detailLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        root.add(detailLabel);
+        root.add(Box.createVerticalStrut(14));
         root.add(buildKeyField());
         root.add(Box.createVerticalStrut(14));
         root.add(buildInjectButton());
@@ -403,10 +409,33 @@ public final class ControlPanel {
 
     private void refreshStatus() {
         boolean hooked = isHookedFn.get();
-        statusLabel.setText(hooked ? "HOOKED" : "IDLE");
-        statusLabel.setForeground(hooked ? Theme.TEXT : Theme.TEXT_DIM);
+        // pill reflects the richer InjectState if we have one
+        InjectState.Status is = InjectState.status;
+        String labelText; Color labelColor;
+        switch (is) {
+            case SUCCESS     -> { labelText = "HOOKED";     labelColor = Theme.TEXT;      hooked = true;  }
+            case INJECTING   -> { labelText = "INJECTING…"; labelColor = Theme.WARN;      hooked = false; }
+            case SCANNING    -> { labelText = "SCANNING…";  labelColor = Theme.TEXT_DIM;  hooked = false; }
+            case NO_MC_FOUND -> { labelText = "NO MC";      labelColor = Theme.DANGER;    hooked = false; }
+            case FAILED      -> { labelText = "FAILED";     labelColor = Theme.DANGER;    hooked = false; }
+            default          -> { labelText = hooked ? "HOOKED" : "IDLE";
+                                  labelColor = hooked ? Theme.TEXT : Theme.TEXT_DIM; }
+        }
+        statusLabel.setText(labelText);
+        statusLabel.setForeground(labelColor);
         statusDot.setState(hooked);
         statusDot.repaint();
+
+        // detail line under the status pill — tells user WHY if failed
+        if (detailLabel != null) {
+            detailLabel.setText(InjectState.message);
+            detailLabel.setForeground(switch (is) {
+                case SUCCESS    -> Theme.ACCENT;
+                case FAILED, NO_MC_FOUND -> Theme.DANGER;
+                case INJECTING, SCANNING -> Theme.WARN;
+                default         -> Theme.TEXT_MUTED;
+            });
+        }
 
         if (versionLabel != null) {
             Color c = switch (Updater.status()) {
@@ -419,6 +448,8 @@ public final class ControlPanel {
             versionLabel.setForeground(c);
         }
     }
+
+    private JLabel detailLabel;
 
     private void refreshLogs() {
         if (logArea == null || !logArea.isShowing()) return;

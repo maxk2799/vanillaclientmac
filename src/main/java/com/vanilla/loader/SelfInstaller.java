@@ -25,14 +25,24 @@ import java.util.stream.Stream;
  */
 public final class SelfInstaller {
 
-    public static final String INSTALL_DIR = System.getenv("LOCALAPPDATA") + "\\Vanilla";
+    public static final boolean IS_MAC = System.getProperty("os.name", "").toLowerCase().contains("mac");
+    public static final boolean IS_WIN = System.getProperty("os.name", "").toLowerCase().contains("win");
+
+    public static final String INSTALL_DIR = IS_WIN
+            ? System.getenv("LOCALAPPDATA") + "\\Vanilla"
+            : System.getProperty("user.home") + "/Library/Application Support/Vanilla";
 
     private SelfInstaller() {}
 
     /** Called from Loader.main before everything else. Returns true if the
      *  caller should exit immediately (we've relaunched from the install
-     *  path and this instance is done). */
+     *  path and this instance is done).
+     *
+     *  On macOS the DMG installs into /Applications/Vanilla.app natively —
+     *  no self-install prompt. Only Windows portable-zip runs trigger the
+     *  self-install dialog. */
     public static boolean maybeInstall() {
+        if (!IS_WIN) return false;      // mac/linux: jpackage dmg/deb do their own install
         try {
             File self = selfExe();
             if (self == null) return false; // running from gradle/.jar — skip
@@ -41,7 +51,6 @@ public final class SelfInstaller {
                 return false; // already running from install
             }
             if (installExe.exists()) {
-                // Already installed; just launch the installed copy and exit.
                 Runtime.getRuntime().exec(new String[]{ installExe.getAbsolutePath() });
                 return true;
             }
@@ -251,9 +260,79 @@ public final class SelfInstaller {
         } catch (IOException ignored) {}
     }
 
-    /** --uninstall flag path — triggered by Add/Remove Programs or the
-     *  Uninstall button in the control panel. */
+    // -------- mac --------
+
+    private static void macUninstallAndExit() {
+        try {
+            String plist = System.getProperty("user.home") + "/Library/LaunchAgents/com.vanilla.daemon.plist";
+            // stop + unload the login item
+            new ProcessBuilder("launchctl", "unload", plist).redirectErrorStream(true).start().waitFor();
+            new File(plist).delete();
+            // trash the install dir + app bundle (best-effort)
+            deleteTreeQuiet(new File(INSTALL_DIR).toPath());
+            deleteTreeQuiet(new File("/Applications/Vanilla.app").toPath());
+        } catch (Exception ignored) {}
+        System.exit(0);
+    }
+
+    private static void deleteTreeQuiet(Path p) {
+        try {
+            if (!Files.exists(p)) return;
+            try (Stream<Path> walk = Files.walk(p)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(f -> { try { Files.delete(f); } catch (Exception ignored) {} });
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /** Called from Loader on mac to set up login-startup via launchd. */
+    public static void macInstallLaunchAgent() {
+        if (!IS_MAC) return;
+        try {
+            File self = selfExeMac();
+            if (self == null) return;
+            String dir = System.getProperty("user.home") + "/Library/LaunchAgents";
+            new File(dir).mkdirs();
+            File plist = new File(dir, "com.vanilla.daemon.plist");
+            Files.writeString(plist.toPath(), """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                <plist version="1.0">
+                <dict>
+                    <key>Label</key><string>com.vanilla.daemon</string>
+                    <key>ProgramArguments</key>
+                    <array>
+                        <string>%s</string>
+                        <string>--daemon</string>
+                    </array>
+                    <key>RunAtLoad</key><true/>
+                    <key>KeepAlive</key><false/>
+                </dict>
+                </plist>
+                """.formatted(self.getAbsolutePath()));
+            new ProcessBuilder("launchctl", "unload", plist.getAbsolutePath()).start().waitFor();
+            new ProcessBuilder("launchctl", "load",   plist.getAbsolutePath()).start().waitFor();
+        } catch (Exception e) {
+            Log.error("macInstallLaunchAgent", e);
+        }
+    }
+
+    private static File selfExeMac() {
+        try {
+            File jar = new File(SelfInstaller.class.getProtectionDomain()
+                    .getCodeSource().getLocation().toURI());
+            // jpackage mac layout: /Applications/Vanilla.app/Contents/app/vanilla-all-*.jar
+            // and the launcher is /Applications/Vanilla.app/Contents/MacOS/Vanilla
+            File contents = jar.getParentFile().getParentFile();
+            if (contents == null) return null;
+            File exe = new File(contents, "MacOS/Vanilla");
+            return exe.exists() ? exe : null;
+        } catch (URISyntaxException e) { return null; }
+    }
+
+    /** --uninstall flag path. On windows runs the registry-cleanup flow;
+     *  on mac tears down the LaunchAgent + trashes the app bundle. */
     public static void uninstallAndExit() {
+        if (IS_MAC) { macUninstallAndExit(); return; }
         try {
             long self = ProcessHandle.current().pid();
             // kill every OTHER Vanilla.exe (the launcher window + background

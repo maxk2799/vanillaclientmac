@@ -56,12 +56,16 @@ public final class Loader {
         if (!silent) {
             panel = new ControlPanel(
                     () -> !ATTACHED.isEmpty(),
-                    () -> { try { attachNow(selfJar); } catch (Exception ex) { Log.error("manual attach", ex); } });
+                    () -> injectOnce(selfJar));
             panel.show();
         }
 
-        Toast.info("Vanilla", "Daemon is running. Launch Minecraft 26.4 — I'll inject automatically.");
         Updater.checkInBackground();
+
+        // one-shot attempt on startup — if MC is already open, you don't have
+        // to click INJECT manually. If not, state becomes NO_MC_FOUND which
+        // the launcher surfaces as a prompt to start Minecraft.
+        new Thread(() -> injectOnce(selfJar), "vanilla-startup-inject").start();
 
         //noinspection InfiniteLoopStatement
         while (true) {
@@ -154,11 +158,51 @@ public final class Loader {
     private static int attachNow(File selfJar) throws Exception {
         int n = 0;
         for (VirtualMachineDescriptor d : ProcessFinder.findMinecraft()) {
-            VirtualMachine vm = VirtualMachine.attach(d);
+            VirtualMachine vm = VirtualMachine.attach(d.id());
             try { vm.loadAgent(selfJar.getAbsolutePath(), "injected=true"); n++; }
             finally { vm.detach(); }
         }
         return n;
+    }
+
+    /** User-triggered (or startup) inject. Updates InjectState so the launcher
+     *  UI can show success / specific failure. */
+    public static void injectOnce(File selfJar) {
+        InjectState.scanning();
+        List<VirtualMachineDescriptor> mcs;
+        try { mcs = ProcessFinder.findMinecraft(); }
+        catch (Throwable t) { InjectState.failed("scan error: " + t.getMessage()); return; }
+
+        if (mcs.isEmpty()) {
+            InjectState.noMc();
+            Toast.warn("Vanilla", "No Minecraft detected. Launch Minecraft, then click INJECT.");
+            return;
+        }
+
+        VirtualMachineDescriptor target = mcs.get(0);
+        long pid;
+        try { pid = Long.parseLong(target.id()); } catch (NumberFormatException e) { pid = 0; }
+        String label = target.displayName() == null ? "Minecraft" : target.displayName();
+        if (label.length() > 50) label = label.substring(0, 50) + "...";
+
+        if (ATTACHED.contains(target.id())) { InjectState.success(label, pid); return; }
+
+        InjectState.injecting(label, pid);
+        try {
+            VirtualMachine vm = VirtualMachine.attach(target.id());
+            try { vm.loadAgent(selfJar.getAbsolutePath(), "injected=true"); }
+            finally { vm.detach(); }
+            ATTACHED.add(target.id());
+            InjectState.success(label, pid);
+            Toast.info("Vanilla", "Injected into Minecraft (pid " + pid + ")");
+            Log.info("inject success pid=" + pid);
+        } catch (Throwable t) {
+            String why = t.getClass().getSimpleName()
+                    + (t.getMessage() == null ? "" : ": " + t.getMessage());
+            InjectState.failed(why);
+            Toast.error("Vanilla — inject failed", why);
+            Log.error("inject failed pid=" + pid, t);
+        }
     }
 
     private static void installTray(File selfJar) {
@@ -180,11 +224,8 @@ public final class Loader {
             onOff.addItemListener(e -> enabled = onOff.getState());
             menu.add(onOff);
 
-            MenuItem now = new MenuItem("Attach now");
-            now.addActionListener(e -> {
-                try { attachNow(selfJar); }
-                catch (Exception ex) { Toast.error("Vanilla", "Manual attach failed: " + ex.getMessage()); }
-            });
+            MenuItem now = new MenuItem("Inject now");
+            now.addActionListener(e -> new Thread(() -> injectOnce(selfJar), "vanilla-tray-inject").start());
             menu.add(now);
 
             MenuItem showWindow = new MenuItem("Show window");

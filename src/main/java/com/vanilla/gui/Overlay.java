@@ -51,7 +51,9 @@ public final class Overlay {
 
             Rectangle r = GraphicsEnvironment.getLocalGraphicsEnvironment()
                     .getMaximumWindowBounds();
-            w.setLocation(r.x + r.width - w.getWidth() - 20, r.y + 20);
+            // bottom-right — matches vape's injected-toast position
+            w.setLocation(r.x + r.width - w.getWidth() - 20,
+                          r.y + r.height - w.getHeight() - 20);
             w.setVisible(true);
 
             Timer t = new Timer(millis, e -> w.dispose());
