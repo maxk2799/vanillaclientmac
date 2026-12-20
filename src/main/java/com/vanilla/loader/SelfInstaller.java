@@ -251,26 +251,44 @@ public final class SelfInstaller {
         } catch (IOException ignored) {}
     }
 
-    /** --uninstall flag path — triggered by Add/Remove Programs. */
+    /** --uninstall flag path — triggered by Add/Remove Programs or the
+     *  Uninstall button in the control panel. */
     public static void uninstallAndExit() {
         try {
-            // kill self + any stray java-under-vanilla
-            runPs("Get-CimInstance Win32_Process -Filter \"Name='Vanilla.exe'\" | ForEach-Object { if ($_.ProcessId -ne $PID) { try { Stop-Process -Id $_.ProcessId -Force } catch {} } }");
-            Thread.sleep(300);
-            // nuke startup + start-menu shortcuts
+            long self = ProcessHandle.current().pid();
+            // kill every OTHER Vanilla.exe (the launcher window + background
+            // tray process we spawned from) — leave this uninstall process
+            // alive so it can finish.
+            runPs("Get-CimInstance Win32_Process -Filter \"Name='Vanilla.exe'\" | " +
+                  "Where-Object { $_.ProcessId -ne " + self + " } | " +
+                  "ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }");
+            // and any java.exe/javaw.exe currently running our jar
+            runPs("Get-CimInstance Win32_Process -Filter \"Name='javaw.exe' or Name='java.exe'\" | " +
+                  "Where-Object { $_.CommandLine -match 'vanilla' } | " +
+                  "ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }");
+            Thread.sleep(400);
+
+            // shortcuts
             new File(System.getenv("APPDATA") + "\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Vanilla.lnk").delete();
             File sm = new File(System.getenv("APPDATA") + "\\Microsoft\\Windows\\Start Menu\\Programs\\Vanilla");
-            if (sm.exists()) { for (File c : sm.listFiles()) c.delete(); sm.delete(); }
-            // drop uninstall registry entry
+            if (sm.exists()) { File[] cs = sm.listFiles(); if (cs != null) for (File c : cs) c.delete(); sm.delete(); }
+            new File(System.getProperty("user.home") + "\\Desktop\\Vanilla.lnk").delete();
+
+            // registry
             runPs("Remove-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Vanilla' -Recurse -Force -ErrorAction SilentlyContinue");
-            // schedule a .bat to delete the install dir AFTER we exit (can't self-delete)
+
+            // schedule a .bat to delete the install dir AFTER we exit
+            // (can't self-delete a running exe)
             File bat = File.createTempFile("vanilla-remove-", ".bat");
             java.nio.file.Files.writeString(bat.toPath(),
                 "@echo off\r\n" +
-                "timeout /t 2 /nobreak >nul\r\n" +
-                "rmdir /s /q \"" + INSTALL_DIR + "\"\r\n" +
-                "del \"%~f0\"\r\n");
-            new ProcessBuilder("cmd.exe", "/c", "start", "", "/b", bat.getAbsolutePath()).start();
+                ":wait\r\n" +
+                "timeout /t 1 /nobreak >nul\r\n" +
+                "rmdir /s /q \"" + INSTALL_DIR + "\" 2>nul\r\n" +
+                "if exist \"" + INSTALL_DIR + "\" goto wait\r\n" +
+                "(goto) 2>nul & del \"%~f0\"\r\n");
+            new ProcessBuilder("cmd.exe", "/c", "start", "", "/b", bat.getAbsolutePath())
+                    .inheritIO().start();
         } catch (Exception ignored) {}
         System.exit(0);
     }

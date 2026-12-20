@@ -48,7 +48,8 @@ public final class Vanilla {
             retransformAlreadyLoaded();
             com.vanilla.loader.Log.info("boot complete, modules=" + MODULES.all().size());
             com.vanilla.gui.Overlay.flash("VANILLA HOOKED",
-                    MODULES.all().size() + " modules loaded — Shift to open menu", 4000);
+                    MODULES.all().size() + " modules loaded — Right Shift for menu", 4000);
+            com.vanilla.gui.Hud.start();
         } catch (Throwable t) {
             com.vanilla.loader.Log.error("boot failed", t);
             com.vanilla.gui.Overlay.flash("VANILLA — BOOT ERROR",
@@ -60,39 +61,71 @@ public final class Vanilla {
         try {
             java.lang.instrument.Instrumentation inst = com.vanilla.agent.VanillaAgent.INSTRUMENTATION;
             if (inst == null) return;
+            // Hand the transformer EVERY loaded class except known-safe
+            // package prefixes. The transformer's shape heuristics decide
+            // per-class; narrow name filters were missing obfuscated builds.
             java.util.List<Class<?>> targets = new java.util.ArrayList<>();
             for (Class<?> c : inst.getAllLoadedClasses()) {
                 String n = c.getName();
                 if (n.startsWith("java.") || n.startsWith("jdk.")
-                        || n.startsWith("sun.") || n.startsWith("com.vanilla.")
+                        || n.startsWith("sun.")  || n.startsWith("com.sun.")
+                        || n.startsWith("com.vanilla.")
                         || n.startsWith("io.netty.") || n.startsWith("org.lwjgl.")
-                        || n.startsWith("com.mojang.")) continue;
-                // shape-based: our Transformer decides per-class. We just hand
-                // the suspects (anything in net.minecraft and friends) over.
-                if (!n.startsWith("net.minecraft.") && !n.contains(".client.")
-                        && !n.endsWith("Keyboard") && !n.endsWith("KeyboardHandler")) continue;
+                        || n.startsWith("com.mojang.") || n.startsWith("org.objectweb.asm")
+                        || n.startsWith("javax.") || n.startsWith("org.slf4j")
+                        || n.startsWith("org.apache.")
+                        || c.isArray() || c.isPrimitive() || c.isSynthetic()) continue;
                 if (inst.isModifiableClass(c)) targets.add(c);
             }
-            if (!targets.isEmpty()) {
-                com.vanilla.loader.Log.info("retransforming " + targets.size() + " already-loaded classes");
-                inst.retransformClasses(targets.toArray(new Class[0]));
+            if (targets.isEmpty()) return;
+            com.vanilla.loader.Log.info("retransforming " + targets.size() + " already-loaded classes...");
+            // batch the call — some JDKs OOM or stall on too-many-at-once
+            int BATCH = 400;
+            for (int i = 0; i < targets.size(); i += BATCH) {
+                int end = Math.min(i + BATCH, targets.size());
+                inst.retransformClasses(targets.subList(i, end).toArray(new Class[0]));
             }
+            com.vanilla.loader.Log.info(String.format(
+                "transform summary: tick=%d, netty_read=%d, netty_send=%d, render=%d, key=%d",
+                com.vanilla.agent.Transformer.TICK_HITS,
+                com.vanilla.agent.Transformer.NETTY_READ_HITS,
+                com.vanilla.agent.Transformer.NETTY_SEND_HITS,
+                com.vanilla.agent.Transformer.RENDER_HITS,
+                com.vanilla.agent.Transformer.KEY_HITS));
         } catch (Throwable t) {
             com.vanilla.loader.Log.error("retransform failed", t);
         }
     }
 
-    private static int tickCount;
+    public static int tickCount;
 
     public static void onClientTick() {
         if (!alive) return;
         try {
-            if ((++tickCount & 0xFF) == 0) com.vanilla.auth.Watchdog.heartbeat();
+            tickCount++;
+            if (tickCount == 1 || tickCount % 500 == 0) {
+                com.vanilla.loader.Log.info("tick #" + tickCount + " (hook alive)");
+            }
+            if ((tickCount & 0xFF) == 0) com.vanilla.auth.Watchdog.heartbeat();
             EVENTS.post(UpdateEvent.PRE);
             MODULES.tick();
             EVENTS.post(UpdateEvent.POST);
         } catch (Throwable t) {
             System.err.println("[vanilla] tick err: " + t);
+        }
+    }
+
+    public static int renderCount;
+
+    public static void onRender() {
+        if (!alive) return;
+        try {
+            renderCount++;
+            if (renderCount == 1) com.vanilla.loader.Log.info("render hook alive");
+            EVENTS.post(RenderEvent.INSTANCE);
+            GUI.render();
+        } catch (Throwable ignored) {
+            // render path swallows — crashing the render loop crashes MC
         }
     }
 

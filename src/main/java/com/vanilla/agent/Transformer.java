@@ -28,6 +28,10 @@ public final class Transformer implements ClassFileTransformer {
 
     public static final Map<String, byte[]> ORIGINALS = new HashMap<>();
 
+    // Per-hook patch counters — surfaced in the boot summary so you can tell
+    // whether each hook actually landed on any MC class.
+    public static int TICK_HITS, NETTY_READ_HITS, NETTY_SEND_HITS, RENDER_HITS, KEY_HITS;
+
     @Override
     public byte[] transform(ClassLoader loader,
                             String className,
@@ -139,6 +143,8 @@ public final class Transformer implements ClassFileTransformer {
             InsnList pre = new InsnList();
             pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC, dispatcherOwner, dispatcherMethod, "()V", false));
             m.instructions.insert(pre);
+            TICK_HITS++;
+            System.out.println("[vanilla][asm] tick hook -> " + cn.name);
             return true;
         }
         return false;
@@ -157,6 +163,8 @@ public final class Transformer implements ClassFileTransformer {
             pre.add(new InsnNode(Opcodes.RETURN));
             pre.add(cont);
             m.instructions.insert(pre);
+            NETTY_READ_HITS++;
+            System.out.println("[vanilla][asm] netty-read hook -> " + cn.name);
             return true;
         }
         return false;
@@ -176,6 +184,8 @@ public final class Transformer implements ClassFileTransformer {
             pre.add(new InsnNode(Opcodes.RETURN));
             pre.add(cont);
             m.instructions.insert(pre);
+            NETTY_SEND_HITS++;
+            System.out.println("[vanilla][asm] netty-send hook -> " + cn.name + "." + m.name + m.desc);
             any = true;
         }
         return any;
@@ -188,6 +198,8 @@ public final class Transformer implements ClassFileTransformer {
             pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
                     "com/vanilla/Vanilla", "onRender", "()V", false));
             m.instructions.insert(pre);
+            RENDER_HITS++;
+            System.out.println("[vanilla][asm] render hook -> " + cn.name + "." + m.name + m.desc);
             return true;
         }
         return false;
@@ -206,6 +218,8 @@ public final class Transformer implements ClassFileTransformer {
             pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
                     "com/vanilla/hook/KeyBridge", "onKey", "(II)V", false));
             m.instructions.insert(pre);
+            KEY_HITS++;
+            System.out.println("[vanilla][asm] key hook -> " + cn.name + "." + m.name + m.desc);
             return true;
         }
         return false;

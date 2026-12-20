@@ -355,18 +355,48 @@ public final class ControlPanel {
     }
 
     private void runUninstall() {
+        int ok = JOptionPane.showConfirmDialog(frame,
+                "Uninstall Vanilla now?\n\nRemoves the install, Start Menu entry, startup shortcut,\n" +
+                "and Add/Remove Programs registration. Logs and config in\n%APPDATA%\\Vanilla stay (use CLEANER for full wipe).",
+                "Uninstall Vanilla", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (ok != JOptionPane.YES_OPTION) return;
+
+        try {
+            // Find our own Vanilla.exe on disk and launch it with --uninstall.
+            // The spawned process kills the current one (same PID skip)
+            // then self-cleans install dir, shortcuts, registry, etc.
+            java.io.File exe = resolveInstalledExe();
+            if (exe == null) {
+                Toast.error("Vanilla", "Couldn't locate installed Vanilla.exe to uninstall. Try Settings → Apps → Vanilla.");
+                return;
+            }
+            new ProcessBuilder(exe.getAbsolutePath(), "--uninstall").start();
+            // Give the spawned uninstaller a moment to grab the lock, then exit so
+            // it can delete our files.
+            Timer t = new Timer(400, e -> System.exit(0));
+            t.setRepeats(false);
+            t.start();
+        } catch (Exception e) {
+            Toast.error("Vanilla", "Uninstall failed: " + e.getMessage());
+        }
+    }
+
+    private static java.io.File resolveInstalledExe() {
+        // The jpackage layout: <install>\app\vanilla-all-*.jar
+        //                      <install>\Vanilla.exe
         try {
             java.io.File jar = new java.io.File(Loader.class.getProtectionDomain()
                     .getCodeSource().getLocation().toURI());
-            java.io.File bat = new java.io.File(jar.getParentFile().getParentFile(), "UNINSTALL.bat");
-            if (bat.exists()) {
-                new ProcessBuilder("cmd.exe", "/c", "start", "", bat.getAbsolutePath()).start();
-            } else {
-                Toast.warn("Vanilla", "UNINSTALL.bat not next to install. Grab it from the release.");
-            }
-        } catch (Exception e) {
-            Toast.error("Vanilla", e.getMessage());
-        }
+            java.io.File app = jar.getParentFile();
+            if (app == null) return null;
+            java.io.File root = app.getParentFile();
+            if (root == null) return null;
+            java.io.File exe = new java.io.File(root, "Vanilla.exe");
+            if (exe.exists()) return exe;
+        } catch (Exception ignored) {}
+        // Fallback: guess the install path.
+        java.io.File guess = new java.io.File(SelfInstaller.INSTALL_DIR, "Vanilla.exe");
+        return guess.exists() ? guess : null;
     }
 
     // -------- live --------
