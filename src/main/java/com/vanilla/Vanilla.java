@@ -129,16 +129,6 @@ public final class Vanilla {
         }
     }
 
-    public static void onRender() {
-        if (!alive) return;
-        try {
-            EVENTS.post(RenderEvent.INSTANCE);
-            GUI.render();
-        } catch (Throwable t) {
-            // render path swallows — crashing the render loop crashes MC
-        }
-    }
-
     public static boolean isAlive() { return alive; }
 
     /**
