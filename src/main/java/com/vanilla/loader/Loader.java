@@ -76,11 +76,32 @@ public final class Loader {
         // "attach API sees it but it doesn't match our needles".
         List<VirtualMachineDescriptor> visible = VirtualMachine.list();
         if (emptyScans % 8 == 0) { // every ~12s
-            StringBuilder sb = new StringBuilder("visible JVMs (" + visible.size() + "): ");
+            StringBuilder sb = new StringBuilder("visible JVMs via attach-api (" + visible.size() + "): ");
             for (VirtualMachineDescriptor d : visible) {
                 sb.append("\n  pid=").append(d.id()).append(" name=").append(d.displayName());
             }
             Log.info(sb.toString());
+
+            // Also list every process whose name suggests Java/Minecraft —
+            // these are what our strategy-B scanner probes.
+            StringBuilder sb2 = new StringBuilder("process-table candidates: ");
+            long self = ProcessHandle.current().pid();
+            ProcessHandle.allProcesses().forEach(ph -> {
+                if (ph.pid() == self) return;
+                String exe = ph.info().command().orElse("");
+                String cmd = ph.info().commandLine().orElse("");
+                String hay = (exe + " " + cmd).toLowerCase();
+                for (String n : new String[]{"java","jre","jdk","zulu","temurin","minecraft","modrinth","prism","tlauncher","lunar","fabric"}) {
+                    if (hay.contains(n)) {
+                        sb2.append("\n  pid=").append(ph.pid()).append(" exe=").append(exe);
+                        if (!cmd.isEmpty() && !cmd.equals(exe)) {
+                            sb2.append("\n    cmd=").append(cmd.length() > 160 ? cmd.substring(0, 160) + "…" : cmd);
+                        }
+                        break;
+                    }
+                }
+            });
+            Log.info(sb2.toString());
         }
 
         List<VirtualMachineDescriptor> mcs = ProcessFinder.findMinecraft();

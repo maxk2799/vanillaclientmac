@@ -69,23 +69,54 @@ public final class ProcessFinder {
             if (deepAttachMatches(d.id())) matches.add(d);
         }
 
-        // --- strategy B: process-table walk ---
+        // --- strategy B: wide process-table walk ---
+        // Modern launchers (Modrinth, Prism, GDLauncher, TLauncher) often
+        // bundle their own JRE renamed to things like `javaw-25.exe`,
+        // `MinecraftLauncher.exe`, `modrinth-launcher.exe`, or a renamed
+        // Zulu/Temurin binary. A strict java.exe/javaw.exe filter misses
+        // all of those. We now try attach on anything whose exe path OR
+        // command line looks remotely MC/Java/Modrinth related.
         long selfPid = ProcessHandle.current().pid();
-        ProcessHandle.allProcesses().forEach(ph -> {
+        int probed = 0;
+        ProcessHandle[] ps = ProcessHandle.allProcesses().toArray(ProcessHandle[]::new);
+        for (ProcessHandle ph : ps) {
             long pid = ph.pid();
-            if (pid == selfPid) return;
-            Optional<String> cmd = ph.info().command();
-            if (cmd.isEmpty()) return;
-            String exe = cmd.get().toLowerCase();
-            if (!exe.endsWith("java.exe") && !exe.endsWith("javaw.exe")
-                    && !exe.endsWith("/java") && !exe.endsWith("/javaw")) return;
-            // skip if we already found it via list()
+            if (pid == selfPid) continue;
             String id = String.valueOf(pid);
-            for (VirtualMachineDescriptor d : matches) if (d.id().equals(id)) return;
-            if (attachAndCheck(id)) matches.add(new PidDescriptor(id));
-        });
+            boolean already = false;
+            for (VirtualMachineDescriptor d : matches) if (d.id().equals(id)) { already = true; break; }
+            if (already) continue;
 
+            ProcessHandle.Info info = ph.info();
+            String exe = info.command().orElse("").toLowerCase();
+            String cmd = info.commandLine().orElse("").toLowerCase();
+
+            if (!looksWorthProbing(exe, cmd)) continue;
+            probed++;
+            if (attachAndCheck(id)) {
+                System.out.println("[vanilla] matched pid=" + pid + " exe=" + exe);
+                matches.add(new PidDescriptor(id));
+            }
+        }
+        if (probed > 0 && matches.isEmpty()) {
+            System.out.println("[vanilla] probed " + probed + " java-ish processes, none fingerprinted as Minecraft");
+        }
         return matches;
+    }
+
+    private static boolean looksWorthProbing(String exe, String cmd) {
+        // If the exe path or command line mentions Java, Minecraft, or any
+        // known launcher, it's worth a cheap attach+getSystemProperties call.
+        String both = exe + " " + cmd;
+        if (both.isEmpty()) return false;
+        String[] fingerprints = {
+                "java", "javaw", "jre", "jdk", "zulu", "temurin", "corretto", "openjdk",
+                "minecraft", ".minecraft", "modrinth", "prism", "multimc",
+                "tlauncher", "lunar", "badlion", "fabric", "forge", "neoforge",
+                "quilt", "atlauncher", "gdlauncher", "curseforge"
+        };
+        for (String n : fingerprints) if (both.contains(n)) return true;
+        return false;
     }
 
     // ---- helpers ----
