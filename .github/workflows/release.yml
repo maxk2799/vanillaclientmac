@@ -59,9 +59,15 @@ jobs:
         shell: cmd
         run: |
           mkdir build\native 2>nul
-          cl /nologo /O2 /EHsc /Fe:build\native\vanilla-injector.exe native\injector.cpp
-          cl /nologo /O2 /EHsc /LD /Fe:build\native\vanilla.dll native\vanilla-dll.cpp
+          pushd build\native
+          cl /nologo /O2 /EHsc ..\..\native\injector.cpp /link /OUT:vanilla-injector.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /O2 /EHsc /LD ..\..\native\vanilla-dll.cpp /link /OUT:vanilla.dll
+          if errorlevel 1 exit /b 1
+          popd
           dir build\native
+          if not exist build\native\vanilla.dll (echo vanilla.dll missing & exit /b 1)
+          if not exist build\native\vanilla-injector.exe (echo injector.exe missing & exit /b 1)
 
       - name: Build app-image (jpackage)
         shell: bash
