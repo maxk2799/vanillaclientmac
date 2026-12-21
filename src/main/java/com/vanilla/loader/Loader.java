@@ -38,6 +38,12 @@ public final class Loader {
         for (String a : args) if ("--no-install".equals(a) || "--daemon".equals(a)) skipInstall = true;
         if (!skipInstall && SelfInstaller.maybeInstall()) return;
 
+        // single-instance lock — a second launch raises the existing window
+        if (!SingleInstance.claim(() -> { if (panel != null) panel.show(); })) {
+            Log.info("another Vanilla is already running — handing off and exiting");
+            return;
+        }
+
         boolean once = args.length > 0 && args[0].equals("--once");
         File selfJar = currentJar();
         Log.info("daemon starting — jar=" + selfJar.getAbsolutePath());
