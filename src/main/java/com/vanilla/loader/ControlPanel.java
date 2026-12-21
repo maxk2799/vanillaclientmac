@@ -65,37 +65,89 @@ public final class ControlPanel {
         frame = new JFrame("Vanilla");
         frame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
         frame.setResizable(false);
-        frame.setUndecorated(false);
-        frame.setSize(460, 400);
+        frame.setUndecorated(true);
+        frame.setSize(480, 440);
         frame.setLocationRelativeTo(null);
         frame.getContentPane().setBackground(Theme.BG);
         try { frame.setIconImage(buildAppIcon()); } catch (Throwable ignored) {}
 
-        JPanel root = new JPanel();
-        root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
+        JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.BG);
-        root.setBorder(new EmptyBorder(24, 32, 20, 32));
+        root.setBorder(BorderFactory.createLineBorder(Theme.DIVIDER, 1));
 
-        root.add(buildBrand());
-        root.add(Box.createVerticalStrut(18));
-        root.add(buildStatusPill());
-        root.add(Box.createVerticalStrut(6));
+        // ---- custom titlebar ----
+        JPanel titlebar = new JPanel(new BorderLayout());
+        titlebar.setBackground(Theme.BG_PANEL);
+        titlebar.setBorder(new EmptyBorder(8, 14, 8, 8));
+
+        JLabel barTitle = new JLabel("vanilla");
+        barTitle.setForeground(Theme.TEXT_DIM);
+        barTitle.setFont(Theme.SMALL);
+        titlebar.add(barTitle, BorderLayout.WEST);
+
+        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        btns.setOpaque(false);
+        JButton min = winButton("—", () -> frame.setState(JFrame.ICONIFIED));
+        JButton close = winButton("×", () -> frame.setVisible(false));
+        btns.add(min); btns.add(close);
+        titlebar.add(btns, BorderLayout.EAST);
+
+        DraggableSupport.enable(frame, titlebar);
+        root.add(titlebar, BorderLayout.NORTH);
+
+        // ---- body ----
+        JPanel body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setBackground(Theme.BG);
+        body.setBorder(new EmptyBorder(22, 32, 20, 32));
+        body.add(buildBrand());
+        body.add(Box.createVerticalStrut(18));
+        body.add(buildStatusPill());
+        body.add(Box.createVerticalStrut(6));
         detailLabel = new JLabel(InjectState.message, SwingConstants.CENTER);
         detailLabel.setFont(Theme.SMALL);
         detailLabel.setForeground(Theme.TEXT_MUTED);
         detailLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-        root.add(detailLabel);
-        root.add(Box.createVerticalStrut(14));
-        root.add(buildKeyField());
-        root.add(Box.createVerticalStrut(14));
-        root.add(buildInjectButton());
-        root.add(Box.createVerticalGlue());
-        root.add(buildFooter());
+        body.add(detailLabel);
+        body.add(Box.createVerticalStrut(14));
+        body.add(buildKeyField());
+        body.add(Box.createVerticalStrut(14));
+        body.add(buildInjectButton());
+        body.add(Box.createVerticalGlue());
+        body.add(buildFooter());
+        root.add(body, BorderLayout.CENTER);
 
         frame.setContentPane(root);
         frame.setVisible(true);
 
         new Timer(900, e -> refreshStatus()).start();
+    }
+
+    private JButton winButton(String text, Runnable onClick) {
+        JButton b = new JButton(text) {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(getModel().isRollover()
+                        ? (text.equals("×") ? Theme.DANGER : Theme.BG_SELECTED)
+                        : Theme.BG_PANEL);
+                g.fillRect(0, 0, getWidth(), getHeight());
+                g.setColor(getModel().isRollover() && text.equals("×") ? Color.WHITE : Theme.TEXT_DIM);
+                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
+                FontMetrics fm = g.getFontMetrics();
+                g.drawString(text, (getWidth() - fm.stringWidth(text)) / 2,
+                             (getHeight() + fm.getAscent() - fm.getDescent()) / 2);
+                g.dispose();
+            }
+        };
+        b.setBorderPainted(false);
+        b.setContentAreaFilled(false);
+        b.setFocusPainted(false);
+        b.setOpaque(false);
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        b.setPreferredSize(new Dimension(32, 22));
+        b.addActionListener(e -> onClick.run());
+        return b;
     }
 
     // -------- brand --------
@@ -195,8 +247,17 @@ public final class ControlPanel {
         b.setPreferredSize(new Dimension(220, 44));
         b.setMaximumSize(new Dimension(220, 44));
         b.addActionListener(e -> {
-            if (manualAttach != null) manualAttach.run();
-            Toast.info("Vanilla", "Manual inject triggered.");
+            // Open the chooser so the user explicitly picks the MC instance
+            // to inject into (instead of us guessing). Chooser calls back
+            // into Loader.injectInto(selfJar, pid, label).
+            try {
+                java.io.File selfJar = new java.io.File(
+                        Loader.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+                MinecraftChooser.show(frame,
+                        pid -> Loader.injectInto(selfJar, pid, "pid " + pid));
+            } catch (Exception ex) {
+                Toast.error("Vanilla", "couldn't open chooser: " + ex.getMessage());
+            }
         });
         return b;
     }

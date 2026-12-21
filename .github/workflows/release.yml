@@ -50,6 +50,19 @@ jobs:
           # gradle emits vanilla-all-<version>.jar; make sure it exists
           ls build/libs/
 
+      - name: Setup MSVC (windows only)
+        if: matrix.os == 'windows-latest'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build native injector + DLL (windows only)
+        if: matrix.os == 'windows-latest'
+        shell: cmd
+        run: |
+          mkdir build\native 2>nul
+          cl /nologo /O2 /EHsc /Fe:build\native\vanilla-injector.exe native\injector.cpp
+          cl /nologo /O2 /EHsc /LD /Fe:build\native\vanilla.dll native\vanilla-dll.cpp
+          dir build\native
+
       - name: Build app-image (jpackage)
         shell: bash
         run: |
@@ -74,6 +87,16 @@ jobs:
             --java-options -Dvanilla.version=${{ steps.ver.outputs.version }} \
             --java-options -Dhttps.protocols=TLSv1.3,TLSv1.2 \
             $EXTRA
+
+      - name: Stage native injector + DLL into app-image (windows only)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          cp build/native/vanilla-injector.exe build/dist/Vanilla/
+          cp build/native/vanilla.dll          build/dist/Vanilla/
+          # also copy the agent jar so the DLL can read it from install root
+          cp build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/dist/Vanilla/vanilla-agent.jar
+          ls build/dist/Vanilla/
 
       - name: Zip windows app-image as portable release
         if: matrix.os == 'windows-latest'

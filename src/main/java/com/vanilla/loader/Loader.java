@@ -166,7 +166,9 @@ public final class Loader {
     }
 
     /** User-triggered (or startup) inject. Updates InjectState so the launcher
-     *  UI can show success / specific failure. */
+     *  UI can show success / specific failure. Prefers native DLL injection
+     *  (when vanilla-injector.exe + vanilla.dll ship alongside us) and falls
+     *  back to the JDK attach API otherwise. */
     public static void injectOnce(File selfJar) {
         InjectState.scanning();
         List<VirtualMachineDescriptor> mcs;
@@ -179,29 +181,49 @@ public final class Loader {
             return;
         }
 
-        VirtualMachineDescriptor target = mcs.get(0);
+        injectInto(selfJar, mcs.get(0).id(),
+                   mcs.get(0).displayName() == null ? "Minecraft" : mcs.get(0).displayName());
+    }
+
+    /** Inject into a specific PID (chosen by the MinecraftChooser dialog). */
+    public static boolean injectInto(File selfJar, String pidStr, String label) {
         long pid;
-        try { pid = Long.parseLong(target.id()); } catch (NumberFormatException e) { pid = 0; }
-        String label = target.displayName() == null ? "Minecraft" : target.displayName();
-        if (label.length() > 50) label = label.substring(0, 50) + "...";
+        try { pid = Long.parseLong(pidStr); } catch (NumberFormatException e) { pid = 0; }
+        String niceLabel = label == null ? "Minecraft" : (label.length() > 50 ? label.substring(0, 50) + "..." : label);
 
-        if (ATTACHED.contains(target.id())) { InjectState.success(label, pid); return; }
+        if (ATTACHED.contains(pidStr)) { InjectState.success(niceLabel, pid); return true; }
+        InjectState.injecting(niceLabel, pid);
 
-        InjectState.injecting(label, pid);
+        // Prefer native DLL injection — Vape-style, bypasses the Attach API.
+        if (NativeInjector.isAvailable()) {
+            NativeInjector.Result r = NativeInjector.inject(pid);
+            if (r.ok) {
+                ATTACHED.add(pidStr);
+                InjectState.success(niceLabel, pid);
+                Toast.info("Vanilla", "Injected (DLL) into pid " + pid);
+                Log.info("dll inject success pid=" + pid + " :: " + r.message);
+                return true;
+            }
+            Log.warn("dll inject failed pid=" + pid + " :: " + r.message + " — falling back to attach api");
+        }
+
+        // Fallback: JDK Attach API.
         try {
-            VirtualMachine vm = VirtualMachine.attach(target.id());
-            try { vm.loadAgent(selfJar.getAbsolutePath(), "injected=true"); }
+            VirtualMachine vm = VirtualMachine.attach(pidStr);
+            try { vm.loadAgent(selfJar.getAbsolutePath(), "injected=attach"); }
             finally { vm.detach(); }
-            ATTACHED.add(target.id());
-            InjectState.success(label, pid);
-            Toast.info("Vanilla", "Injected into Minecraft (pid " + pid + ")");
-            Log.info("inject success pid=" + pid);
+            ATTACHED.add(pidStr);
+            InjectState.success(niceLabel, pid);
+            Toast.info("Vanilla", "Injected (attach) into pid " + pid);
+            Log.info("attach inject success pid=" + pid);
+            return true;
         } catch (Throwable t) {
             String why = t.getClass().getSimpleName()
                     + (t.getMessage() == null ? "" : ": " + t.getMessage());
             InjectState.failed(why);
             Toast.error("Vanilla — inject failed", why);
-            Log.error("inject failed pid=" + pid, t);
+            Log.error("attach inject failed pid=" + pid, t);
+            return false;
         }
     }
 
