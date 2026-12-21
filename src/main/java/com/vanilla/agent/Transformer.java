@@ -85,16 +85,25 @@ public final class Transformer implements ClassFileTransformer {
     // ------- shape heuristics -------
 
     private static boolean looksLikeMinecraftClient(ClassNode cn) {
-        // MinecraftClient has a public no-arg tick() method and holds a
-        // reference to a world and a player. In obfuscated builds the fields
-        // are letters but the method signature survives.
-        if (!hasMethod(cn, "tick", "()V")) return false;
+        // Mojmap (modern Fabric/Forge runtime): net/minecraft/client/Minecraft
+        // Yarn (legacy obf):                      net/minecraft/client/MinecraftClient
+        if (cn.name.equals("net/minecraft/client/Minecraft")
+         || cn.name.equals("net/minecraft/client/MinecraftClient")) return true;
+
+        // Fallback shape — any class with ANY tick method AND a Level/World/Player field.
+        boolean hasTick = false;
+        for (MethodNode m : cn.methods) {
+            if (m.name.equals("tick") && m.desc.startsWith("(") && m.desc.endsWith(")V")) { hasTick = true; break; }
+        }
+        if (!hasTick) return false;
         int refs = 0;
         for (FieldNode f : cn.fields) {
-            if (f.desc.contains("World")) refs++;
-            if (f.desc.contains("Player")) refs++;
+            String d = f.desc;
+            if (d.contains("Level") || d.contains("World")) refs++;      // mojmap uses Level
+            if (d.contains("Player"))                        refs++;
+            if (d.contains("GameRenderer"))                  refs++;
         }
-        return refs >= 2 || cn.name.endsWith("MinecraftClient") || cn.name.endsWith("Minecraft");
+        return refs >= 2;
     }
 
     private static boolean looksLikeClientConnection(ClassNode cn) {
@@ -108,14 +117,20 @@ public final class Transformer implements ClassFileTransformer {
     }
 
     private static boolean looksLikeGameRenderer(ClassNode cn) {
-        return cn.name.endsWith("GameRenderer")
-            || hasMethod(cn, "render", "(FJZ)V")
-            || hasMethod(cn, "render", "(Lnet/minecraft/client/render/RenderTickCounter;Z)V");
+        if (cn.name.equals("net/minecraft/client/renderer/GameRenderer")
+         || cn.name.equals("net/minecraft/client/render/GameRenderer")
+         || cn.name.endsWith("GameRenderer")) return true;
+        for (MethodNode m : cn.methods) {
+            if (m.name.equals("render") && m.desc.endsWith(")V")) return true;
+        }
+        return false;
     }
 
     private static boolean looksLikeKeyboard(ClassNode cn) {
-        // Yarn: net.minecraft.client.Keyboard.onKey(long window, int key, int scan, int action, int mods)
-        // Mojmap: net.minecraft.client.KeyboardHandler.keyPress(...)
+        // Mojmap: net.minecraft.client.KeyboardHandler.keyPress(long, int, int, int, int)
+        // Yarn:   net.minecraft.client.Keyboard.onKey(long, int, int, int, int)
+        if (cn.name.equals("net/minecraft/client/KeyboardHandler")
+         || cn.name.equals("net/minecraft/client/Keyboard")) return true;
         for (MethodNode m : cn.methods) {
             if ((m.name.equals("onKey") || m.name.equals("keyPress"))
                     && m.desc.equals("(JIIII)V")) return true;
@@ -139,12 +154,12 @@ public final class Transformer implements ClassFileTransformer {
 
     private static boolean patchTick(ClassNode cn, String dispatcherOwner, String dispatcherMethod) {
         for (MethodNode m : cn.methods) {
-            if (!m.name.equals("tick") || !m.desc.equals("()V")) continue;
+            if (!m.name.equals("tick") || !m.desc.endsWith(")V")) continue;
             InsnList pre = new InsnList();
             pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC, dispatcherOwner, dispatcherMethod, "()V", false));
             m.instructions.insert(pre);
             TICK_HITS++;
-            System.out.println("[vanilla][asm] tick hook -> " + cn.name);
+            System.out.println("[vanilla][asm] tick hook -> " + cn.name + "." + m.name + m.desc);
             return true;
         }
         return false;

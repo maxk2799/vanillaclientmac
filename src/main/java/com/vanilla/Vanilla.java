@@ -79,6 +79,16 @@ public final class Vanilla {
             }
             if (targets.isEmpty()) return;
             com.vanilla.loader.Log.info("retransforming " + targets.size() + " already-loaded classes...");
+            // Log the first 60 net.minecraft.* class names we see so we can
+            // inspect what Mojmap is actually using at runtime.
+            int shown = 0;
+            StringBuilder mcNames = new StringBuilder("minecraft classes seen (first 60):");
+            for (Class<?> c : targets) {
+                if (!c.getName().startsWith("net.minecraft.")) continue;
+                mcNames.append("\n  ").append(c.getName());
+                if (++shown >= 60) break;
+            }
+            if (shown > 0) com.vanilla.loader.Log.info(mcNames.toString());
             // batch the call — some JDKs OOM or stall on too-many-at-once
             int BATCH = 400;
             for (int i = 0; i < targets.size(); i += BATCH) {
