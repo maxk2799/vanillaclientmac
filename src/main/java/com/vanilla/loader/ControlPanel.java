@@ -474,7 +474,11 @@ public final class ControlPanel {
         InjectState.Status is = InjectState.status;
         String labelText; Color labelColor;
         switch (is) {
-            case SUCCESS     -> { labelText = "HOOKED";     labelColor = Theme.TEXT;      hooked = true;  }
+            // InjectState is process-lifetime state. If the game exits, the
+            // attached set is cleaned by the scanner and the old SUCCESS
+            // value must not leave the panel stuck on HOOKED.
+            case SUCCESS     -> { labelText = hooked ? "HOOKED" : "IDLE";
+                                  labelColor = hooked ? Theme.TEXT : Theme.TEXT_DIM; }
             case INJECTING   -> { labelText = "INJECTING…"; labelColor = Theme.WARN;      hooked = false; }
             case SCANNING    -> { labelText = "SCANNING…";  labelColor = Theme.TEXT_DIM;  hooked = false; }
             case NO_MC_FOUND -> { labelText = "NO MC";      labelColor = Theme.DANGER;    hooked = false; }

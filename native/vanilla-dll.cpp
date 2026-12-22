@@ -1,123 +1,277 @@
-// vanilla.dll — loaded into the target Minecraft JVM by vanilla-injector.exe.
+// vanilla.dll - loaded into Minecraft by vanilla-injector.exe.
 //
-// Flow:
-//   1. DllMain fires on LoadLibrary, spawns a worker thread (DllMain itself
-//      must return fast — can't do long work there).
-//   2. Worker thread calls JNI_GetCreatedJavaVMs via jvm.dll to grab the
-//      live JavaVM pointer (we're already inside the game JVM — no attach
-//      socket / hsperfdata required).
-//   3. Finds `instrument.dll` next to jvm.dll — that's the native backing
-//      library of java.lang.instrument.
-//   4. Calls Agent_OnAttach(jvm, "<path to vanilla-agent.jar>=injected=true",
-//      nullptr) — the same entry point the external Attach API jumps to on
-//      vm.loadAgent(). From there the JVM reads the jar's Agent-Class
-//      manifest attr (com.vanilla.agent.VanillaAgent) and invokes
-//      agentmain(String, Instrumentation) on our Java code.
+// The DLL stays resident and waits for commands from the injector. For every
+// request it:
+//   1. attaches the worker thread to the target JavaVM,
+//   2. loads the target JRE's real instrument.dll (<jre>\bin\instrument.dll),
+//   3. calls Agent_OnAttach("<vanilla-agent.jar>=injected=dll"),
+//   4. writes the true result into shared memory and signals the injector.
 //
-// Result: all of the Java module + GUI code we already wrote runs with a
-// real java.lang.instrument.Instrumentation handle, no changes needed.
+// Attaching the worker thread to the JavaVM before Agent_OnAttach is essential:
+// libinstrument assumes it is called on a thread that already has a JNIEnv.
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
-#include <stdio.h>
-#include <string.h>
-#include <stdint.h>
 
-// Minimal JNI types — avoid pulling in <jni.h> so this builds without the
-// JDK headers installed at compile time. Target process supplies the real
-// jvm.dll at runtime; we just need function signatures that match.
-typedef void JavaVM;
-typedef int32_t jint;
-#define JNICALL __stdcall
-#define JNI_OK 0
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cwchar>
+#include <string>
+#include <vector>
 
-typedef jint (JNICALL *AgentOnAttach_t)(JavaVM* vm, char* options, void* reserved);
-typedef jint (JNICALL *GetCreatedJavaVMs_t)(JavaVM** vmBuf, jint bufLen, jint* nVMs);
+namespace {
 
-static HMODULE g_selfModule = NULL;
+typedef std::int32_t jint;
+constexpr jint JNI_OK = 0;
 
-static void self_dir(char* out, size_t cap) {
-    out[0] = 0;
-    if (!g_selfModule) return;
-    GetModuleFileNameA(g_selfModule, out, (DWORD)cap);
-    char* slash = strrchr(out, '\\');
-    if (slash) *(slash + 1) = 0;
+struct JavaVM_;
+typedef struct JavaVM_ JavaVM;
+
+struct JNIInvokeInterface_ {
+    void* reserved0;
+    void* reserved1;
+    void* reserved2;
+    jint(__stdcall* DestroyJavaVM)(JavaVM*);
+    jint(__stdcall* AttachCurrentThread)(JavaVM*, void**, void*);
+    jint(__stdcall* DetachCurrentThread)(JavaVM*);
+    jint(__stdcall* GetEnv)(JavaVM*, void**, jint);
+    jint(__stdcall* AttachCurrentThreadAsDaemon)(JavaVM*, void**, void*);
+};
+
+struct JavaVM_ {
+    const JNIInvokeInterface_* functions;
+};
+
+struct InjectResult {
+    DWORD code;
+    wchar_t message[512];
+};
+
+typedef jint(__stdcall* GetCreatedJavaVMs_t)(JavaVM**, jint, jint*);
+typedef jint(__stdcall* AgentOnAttach_t)(JavaVM*, char*, void*);
+
+HMODULE g_selfModule = nullptr;
+
+struct Names {
+    std::wstring mapping;
+    std::wstring request;
+    std::wstring done;
+};
+
+Names names_for_current_process() {
+    std::wstring suffix = L"_" + std::to_wstring(GetCurrentProcessId());
+    return Names{
+        L"Local\\VanillaInjectResult" + suffix,
+        L"Local\\VanillaInjectRequest" + suffix,
+        L"Local\\VanillaInjectDone" + suffix,
+    };
 }
 
-static void jvm_sibling(const char* leaf, char* out, size_t cap) {
-    HMODULE jvm = GetModuleHandleA("jvm.dll");
-    if (!jvm) { out[0] = 0; return; }
-    char jvmPath[MAX_PATH];
-    GetModuleFileNameA(jvm, jvmPath, MAX_PATH);
-    // typical layout on Windows HotSpot:
-    //   <jre>\bin\server\jvm.dll   or   <jre>\bin\client\jvm.dll
-    // instrument.dll lives at   <jre>\bin\instrument.dll
-    char* lastSlash = strrchr(jvmPath, '\\');
-    if (!lastSlash) { out[0] = 0; return; }
-    *lastSlash = 0;
-    lastSlash = strrchr(jvmPath, '\\');
-    if (!lastSlash) { out[0] = 0; return; }
-    *lastSlash = 0;
-    snprintf(out, cap, "%s\\%s", jvmPath, leaf);
+void set_result(InjectResult* result, DWORD code, const std::wstring& message) {
+    result->code = code;
+    wcsncpy_s(result->message, sizeof(result->message) / sizeof(result->message[0]),
+              message.c_str(), _TRUNCATE);
 }
 
-static DWORD WINAPI worker(LPVOID) {
-    HMODULE jvm = GetModuleHandleA("jvm.dll");
+std::wstring module_path(HMODULE module) {
+    wchar_t buffer[32768];
+    DWORD n = GetModuleFileNameW(module, buffer, static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0])));
+    if (n == 0 || n >= sizeof(buffer) / sizeof(buffer[0])) return L"";
+    return std::wstring(buffer, n);
+}
+
+std::wstring parent_directory(const std::wstring& path) {
+    size_t slash = path.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return L"";
+    return path.substr(0, slash);
+}
+
+std::wstring win32_error(DWORD code) {
+    wchar_t* buffer = nullptr;
+    DWORD n = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
+                                 FORMAT_MESSAGE_IGNORE_INSERTS,
+                             nullptr, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+                             reinterpret_cast<wchar_t*>(&buffer), 0, nullptr);
+    std::wstring message = n && buffer ? std::wstring(buffer, n) : L"unknown error";
+    if (buffer) LocalFree(buffer);
+    while (!message.empty() &&
+           (message.back() == L'\r' || message.back() == L'\n' || message.back() == L' ')) {
+        message.pop_back();
+    }
+    return L"GetLastError=" + std::to_wstring(code) + L" (" + message + L")";
+}
+
+bool file_exists(const std::wstring& path) {
+    DWORD attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// HotSpot puts jvm.dll in <jre>\bin\server and instrument.dll in <jre>\bin.
+// Search a few layouts so jlink runtimes and unusual distributions also work.
+std::wstring find_instrument_path() {
+    HMODULE jvm = GetModuleHandleW(L"jvm.dll");
+    if (!jvm) return L"";
+    std::wstring jvmDir = parent_directory(module_path(jvm));
+    if (jvmDir.empty()) return L"";
+    std::wstring binDir = parent_directory(jvmDir);
+    std::wstring jreRoot = parent_directory(binDir);
+    std::vector<std::wstring> candidates;
+    if (!binDir.empty()) candidates.push_back(binDir + L"\\instrument.dll");
+    candidates.push_back(jvmDir + L"\\instrument.dll");
+    if (!jreRoot.empty()) {
+        candidates.push_back(jreRoot + L"\\bin\\instrument.dll");
+        candidates.push_back(jreRoot + L"\\instrument.dll");
+    }
+    for (const std::wstring& candidate : candidates) {
+        if (file_exists(candidate)) return candidate;
+    }
+    return L"";
+}
+
+std::string wide_to_utf8(const std::wstring& value) {
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+                                    nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) return std::string();
+    std::string out(static_cast<size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+                        out.data(), bytes, nullptr, nullptr);
+    return out;
+}
+
+void run_injection(InjectResult* result) {
+    HMODULE jvm = GetModuleHandleW(L"jvm.dll");
     if (!jvm) {
-        MessageBoxA(NULL, "jvm.dll not in target process — is this actually a JVM?",
-                    "Vanilla", MB_OK | MB_ICONERROR);
-        return 1;
+        set_result(result, 1, L"jvm.dll is not loaded in this process - target is not a Java VM");
+        return;
     }
 
-    GetCreatedJavaVMs_t getVMs =
-        (GetCreatedJavaVMs_t)GetProcAddress(jvm, "JNI_GetCreatedJavaVMs");
+    GetCreatedJavaVMs_t getVMs = reinterpret_cast<GetCreatedJavaVMs_t>(
+        GetProcAddress(jvm, "JNI_GetCreatedJavaVMs"));
     if (!getVMs) {
-        MessageBoxA(NULL, "JNI_GetCreatedJavaVMs symbol not found", "Vanilla", MB_OK | MB_ICONERROR);
+        set_result(result, 2, L"JNI_GetCreatedJavaVMs was not exported by jvm.dll");
+        return;
+    }
+
+    JavaVM* vm = nullptr;
+    jint vmCount = 0;
+    jint rc = getVMs(&vm, 1, &vmCount);
+    if (rc != JNI_OK || vmCount == 0 || !vm || !vm->functions) {
+        set_result(result, 3, L"no live JavaVM in process (JNI_GetCreatedJavaVMs returned " +
+                                  std::to_wstring(rc) + L", count " + std::to_wstring(vmCount) + L")");
+        return;
+    }
+
+    std::wstring selfDir = parent_directory(module_path(g_selfModule));
+    std::wstring agentJar = selfDir + L"\\vanilla-agent.jar";
+    if (!file_exists(agentJar)) {
+        set_result(result, 4, L"vanilla-agent.jar is missing next to vanilla.dll: " + agentJar);
+        return;
+    }
+
+    HMODULE instrument = GetModuleHandleW(L"instrument.dll");
+    std::wstring instrumentPath;
+    if (!instrument) {
+        instrumentPath = find_instrument_path();
+        if (instrumentPath.empty()) {
+            set_result(result, 5, L"could not find instrument.dll next to jvm.dll (`<jre>\\bin\\instrument.dll`)");
+            return;
+        }
+        instrument = LoadLibraryExW(instrumentPath.c_str(), nullptr,
+                                   LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (!instrument) {
+            set_result(result, 6, L"LoadLibraryExW failed for " + instrumentPath + L": " +
+                                      win32_error(GetLastError()));
+            return;
+        }
+    }
+
+    AgentOnAttach_t onAttach = reinterpret_cast<AgentOnAttach_t>(
+        GetProcAddress(instrument, "Agent_OnAttach"));
+    if (!onAttach) {
+        set_result(result, 7, L"Agent_OnAttach is not exported by instrument.dll");
+        return;
+    }
+
+    // libinstrument expects the caller to already be attached to the VM.
+    void* env = nullptr;
+    jint attachRc = vm->functions->AttachCurrentThreadAsDaemon(vm, &env, nullptr);
+    if (attachRc != JNI_OK) {
+        set_result(result, 8, L"AttachCurrentThreadAsDaemon failed with JNI result " +
+                                  std::to_wstring(attachRc));
+        return;
+    }
+
+    std::wstring wideArgs = agentJar + L"=injected=dll";
+    std::string args = wide_to_utf8(wideArgs);
+    if (args.empty()) {
+        vm->functions->DetachCurrentThread(vm);
+        set_result(result, 9, L"could not encode the agent path as UTF-8");
+        return;
+    }
+
+    jint agentRc = onAttach(vm, args.data(), nullptr);
+    vm->functions->DetachCurrentThread(vm);
+    if (agentRc != JNI_OK) {
+        set_result(result, 10, L"Agent_OnAttach returned " + std::to_wstring(agentRc) +
+                                   L" for " + agentJar);
+        return;
+    }
+
+    set_result(result, 0, L"agent attached");
+}
+
+DWORD WINAPI worker(LPVOID) {
+    Names names = names_for_current_process();
+
+    HANDLE request = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, names.request.c_str());
+    if (!request) return 1;
+    HANDLE done = OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, names.done.c_str());
+    if (!done) {
+        CloseHandle(request);
         return 2;
     }
 
-    JavaVM* vm = NULL;
-    jint n = 0;
-    if (getVMs(&vm, 1, &n) != JNI_OK || n == 0 || !vm) {
-        MessageBoxA(NULL, "No live JavaVM in process", "Vanilla", MB_OK | MB_ICONERROR);
-        return 3;
+    for (;;) {
+        DWORD wait = WaitForSingleObject(request, INFINITE);
+        if (wait != WAIT_OBJECT_0) break;
+
+        HANDLE mapping = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE,
+                                          names.mapping.c_str());
+        if (!mapping) {
+            SetEvent(done);
+            continue;
+        }
+        void* view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(InjectResult));
+        if (!view) {
+            CloseHandle(mapping);
+            SetEvent(done);
+            continue;
+        }
+
+        InjectResult* result = reinterpret_cast<InjectResult*>(view);
+        ZeroMemory(result, sizeof(InjectResult));
+        run_injection(result);
+
+        UnmapViewOfFile(view);
+        CloseHandle(mapping);
+        SetEvent(done);
     }
 
-    char instrumentPath[MAX_PATH];
-    jvm_sibling("instrument.dll", instrumentPath, sizeof(instrumentPath));
-    HMODULE inst = LoadLibraryA(instrumentPath);
-    if (!inst) {
-        MessageBoxA(NULL, "failed to load instrument.dll next to jvm.dll",
-                    "Vanilla", MB_OK | MB_ICONERROR);
-        return 4;
-    }
-
-    AgentOnAttach_t onAttach = (AgentOnAttach_t)GetProcAddress(inst, "Agent_OnAttach");
-    if (!onAttach) {
-        MessageBoxA(NULL, "Agent_OnAttach not exported by instrument.dll",
-                    "Vanilla", MB_OK | MB_ICONERROR);
-        return 5;
-    }
-
-    // "<jar path>=<options>" is the shape Agent_OnAttach parses.
-    char dir[MAX_PATH]; self_dir(dir, sizeof(dir));
-    char agentArgs[MAX_PATH + 64];
-    snprintf(agentArgs, sizeof(agentArgs), "%svanilla-agent.jar=injected=dll", dir);
-
-    jint result = onAttach(vm, agentArgs, NULL);
-    if (result != 0) {
-        char msg[256];
-        snprintf(msg, sizeof(msg), "Agent_OnAttach returned %d\nagent=%s", (int)result, agentArgs);
-        MessageBoxA(NULL, msg, "Vanilla — agent load failed", MB_OK | MB_ICONWARNING);
-    }
+    CloseHandle(done);
+    CloseHandle(request);
     return 0;
 }
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
+}  // namespace
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
-        g_selfModule = hModule;
-        DisableThreadLibraryCalls(hModule);
-        HANDLE t = CreateThread(NULL, 0, worker, NULL, 0, NULL);
-        if (t) CloseHandle(t);
+        g_selfModule = module;
+        DisableThreadLibraryCalls(module);
+        HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
+        if (thread) CloseHandle(thread);
     }
     return TRUE;
 }

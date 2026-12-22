@@ -29,6 +29,41 @@ public final class MinecraftAccess {
         }
     }
 
+    /**
+     * Wait until Minecraft has finished its initial resource load. Native DLL
+     * injection can happen while the main thread is still inside bootstrap;
+     * retransforming game classes at that point re-enters class loading and
+     * crashes the JVM. Older builds without isGameLoadFinished() fall back to
+     * a short settle delay.
+     */
+    public static boolean awaitGameReady(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        boolean sawModernFlag = false;
+        Method ready = null;
+        while (System.currentTimeMillis() < deadline) {
+            Object instance = mc();
+            if (instance != null) {
+                if (ready == null) {
+                    try { ready = instance.getClass().getMethod("isGameLoadFinished"); }
+                    catch (NoSuchMethodException ignored) {}
+                }
+                if (ready != null) {
+                    sawModernFlag = true;
+                    try {
+                        if (Boolean.TRUE.equals(ready.invoke(instance))) return true;
+                    } catch (Throwable ignored) {}
+                } else {
+                    // Legacy/unmapped client without the flag: give the render
+                    // thread enough time to finish its own initialization.
+                    try { Thread.sleep(5000L); } catch (InterruptedException e) { return false; }
+                    return true;
+                }
+            }
+            try { Thread.sleep(250L); } catch (InterruptedException e) { return false; }
+        }
+        return !sawModernFlag && mc() != null;
+    }
+
     public static Object mc()     { resolve(); return MC_INSTANCE; }
     public static Object world()  { return field(F_WORLD, mc()); }
     public static Object player() { return field(F_PLAYER, mc()); }

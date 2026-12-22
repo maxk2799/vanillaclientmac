@@ -27,6 +27,7 @@ import java.util.Map;
 public final class Transformer implements ClassFileTransformer {
 
     public static final Map<String, byte[]> ORIGINALS = new HashMap<>();
+    private static final String KEY_EVENT = "net/minecraft/client/input/KeyEvent";
 
     // Per-hook patch counters — surfaced in the boot summary so you can tell
     // whether each hook actually landed on any MC class.
@@ -87,23 +88,11 @@ public final class Transformer implements ClassFileTransformer {
     private static boolean looksLikeMinecraftClient(ClassNode cn) {
         // Mojmap (modern Fabric/Forge runtime): net/minecraft/client/Minecraft
         // Yarn (legacy obf):                      net/minecraft/client/MinecraftClient
-        if (cn.name.equals("net/minecraft/client/Minecraft")
-         || cn.name.equals("net/minecraft/client/MinecraftClient")) return true;
-
-        // Fallback shape — any class with ANY tick method AND a Level/World/Player field.
-        boolean hasTick = false;
-        for (MethodNode m : cn.methods) {
-            if (m.name.equals("tick") && m.desc.startsWith("(") && m.desc.endsWith(")V")) { hasTick = true; break; }
-        }
-        if (!hasTick) return false;
-        int refs = 0;
-        for (FieldNode f : cn.fields) {
-            String d = f.desc;
-            if (d.contains("Level") || d.contains("World")) refs++;      // mojmap uses Level
-            if (d.contains("Player"))                        refs++;
-            if (d.contains("GameRenderer"))                  refs++;
-        }
-        return refs >= 2;
+        // Only the actual client class gets the tick hook. A loose shape match
+        // here also caught Entity / ClientLevel / loading screens and caused
+        // re-entrant class definitions during native injection at startup.
+        return cn.name.equals("net/minecraft/client/Minecraft")
+            || cn.name.equals("net/minecraft/client/MinecraftClient");
     }
 
     private static boolean looksLikeClientConnection(ClassNode cn) {
@@ -117,13 +106,11 @@ public final class Transformer implements ClassFileTransformer {
     }
 
     private static boolean looksLikeGameRenderer(ClassNode cn) {
-        if (cn.name.equals("net/minecraft/client/renderer/GameRenderer")
-         || cn.name.equals("net/minecraft/client/render/GameRenderer")
-         || cn.name.endsWith("GameRenderer")) return true;
-        for (MethodNode m : cn.methods) {
-            if (m.name.equals("render") && m.desc.endsWith(")V")) return true;
-        }
-        return false;
+        // Do not patch every render()V in the game (LevelRenderer, loading
+        // screens, etc.). Those extra hooks are expensive and can load classes
+        // in the middle of a retransformation.
+        return cn.name.equals("net/minecraft/client/renderer/GameRenderer")
+            || cn.name.equals("net/minecraft/client/render/GameRenderer");
     }
 
     private static boolean looksLikeKeyboard(ClassNode cn) {
@@ -133,7 +120,8 @@ public final class Transformer implements ClassFileTransformer {
          || cn.name.equals("net/minecraft/client/Keyboard")) return true;
         for (MethodNode m : cn.methods) {
             if ((m.name.equals("onKey") || m.name.equals("keyPress"))
-                    && m.desc.equals("(JIIII)V")) return true;
+                    && (m.desc.equals("(JIIII)V")
+                        || m.desc.equals("(JIL" + KEY_EVENT + ";)V"))) return true;
         }
         return false;
     }
@@ -222,14 +210,25 @@ public final class Transformer implements ClassFileTransformer {
 
     private static boolean patchKeyCallback(ClassNode cn) {
         // Call KeyBridge.onKey(key, action) at method entry.
-        // Signature (JIIII)V: (window, key[arg2=iload 3], scancode, action[arg4=iload 5], mods)
+        // Old signature (JIIII)V:
+        //   this=0, window=1(long,2 slots), key=3, scancode=4, action=5, mods=6
+        // Minecraft 26.4 signature (JI L...KeyEvent;)V:
+        //   this=0, window=1(long,2 slots), action=3, event=4
+        // KeyEvent.key() is the GLFW key code (KeyMapping.matches compares it
+        // against InputConstants.Key.getValue()).
         for (MethodNode m : cn.methods) {
-            if ((!m.name.equals("onKey") && !m.name.equals("keyPress"))
-                    || !m.desc.equals("(JIIII)V")) continue;
+            if (!m.name.equals("onKey") && !m.name.equals("keyPress")) continue;
             InsnList pre = new InsnList();
-            // args on an instance method: this=0, window=1(long,2 slots), key=3, scancode=4, action=5, mods=6
-            pre.add(new VarInsnNode(Opcodes.ILOAD, 3));
-            pre.add(new VarInsnNode(Opcodes.ILOAD, 5));
+            if (m.desc.equals("(JIIII)V")) {
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 3));
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 5));
+            } else if (m.desc.equals("(JIL" + KEY_EVENT + ";)V")) {
+                pre.add(new VarInsnNode(Opcodes.ALOAD, 4));
+                pre.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, KEY_EVENT, "key", "()I", false));
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 3));
+            } else {
+                continue;
+            }
             pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
                     "com/vanilla/hook/KeyBridge", "onKey", "(II)V", false));
             m.instructions.insert(pre);

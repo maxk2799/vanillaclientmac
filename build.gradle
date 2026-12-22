@@ -18,10 +18,12 @@ repositories {
 }
 
 dependencies {
-    implementation 'org.ow2.asm:asm:9.7'
-    implementation 'org.ow2.asm:asm-tree:9.7'
-    implementation 'org.ow2.asm:asm-commons:9.7'
-    implementation 'org.ow2.asm:asm-util:9.7'
+    // Minecraft 26.4 ships Java 25 class files (major version 69).
+    // ASM 9.7 rejects those with "Unsupported class file major version 69".
+    implementation 'org.ow2.asm:asm:9.11.1'
+    implementation 'org.ow2.asm:asm-tree:9.11.1'
+    implementation 'org.ow2.asm:asm-commons:9.11.1'
+    implementation 'org.ow2.asm:asm-util:9.11.1'
 
     // Minecraft provides these at runtime — we just need the symbols to compile.
     compileOnly 'io.netty:netty-all:4.1.100.Final'

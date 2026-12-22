@@ -37,6 +37,14 @@ public final class Vanilla {
         com.vanilla.loader.Log.info(NAME + " " + VERSION + " booting (target " + TARGET_MC + ")");
         try {
             MinecraftAccess.awaitReady(15_000L);
+            // Native injection can land during Minecraft's bootstrap. Do not
+            // retransform or touch game classes until the client has finished
+            // loading its resources; doing it early can trigger re-entrant
+            // class loading (ClassCircularityError / duplicate class definitions).
+            if (!MinecraftAccess.awaitGameReady(120_000L)) {
+                com.vanilla.loader.Log.warn("Minecraft did not finish loading; deferring hooks");
+                return;
+            }
             MODULES.initialise();
             PacketHook.installChannelInterceptor();
             GUI.initialise();

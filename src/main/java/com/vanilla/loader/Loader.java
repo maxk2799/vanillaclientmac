@@ -7,21 +7,27 @@ import javax.swing.*;
 import java.awt.*;
 import java.io.File;
 import java.net.URISyntaxException;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Daemon entry. Lives in the tray, scans for Minecraft JVMs every 1.5s,
- * attaches our agent to any it finds. Also surfaces visible toasts for every
- * meaningful event (started, hooked, attach failed, no MC found after N
- * scans) so when something goes wrong you know what and can look at the log.
+ * Daemon entry. Lives in the tray, scans for Minecraft JVMs, and injects
+ * through the native DLL path when it is installed. Every target PID can be
+ * in exactly one of three states: idle, in-flight, or hooked. That reservation
+ * is atomic, so the auto scanner and a manual click cannot inject the same
+ * JVM twice or emit duplicate tray notifications.
  *
  * Log lives at %APPDATA%\Vanilla\vanilla.log.
  */
 public final class Loader {
 
-    private static final Set<String> ATTACHED = new HashSet<>();
+    private static final Set<Long> ATTACHED = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> IN_FLIGHT = ConcurrentHashMap.newKeySet();
+    private static final ConcurrentHashMap<Long, Long> RETRY_AFTER = new ConcurrentHashMap<>();
+    private static final long SCAN_INTERVAL_MS = 1_500L;
+    private static final long AUTO_RETRY_MS = 30_000L;
+
     private static volatile boolean enabled = true;
     private static int emptyScans = 0;
     private static boolean warnedNoMc = false;
@@ -38,25 +44,25 @@ public final class Loader {
         for (String a : args) if ("--no-install".equals(a) || "--daemon".equals(a)) skipInstall = true;
         if (!skipInstall && SelfInstaller.maybeInstall()) return;
 
-        // single-instance lock — a second launch raises the existing window
+        // single-instance lock - a second launch raises the existing window
         if (!SingleInstance.claim(() -> { if (panel != null) panel.show(); })) {
-            Log.info("another Vanilla is already running — handing off and exiting");
+            Log.info("another Vanilla is already running - handing off and exiting");
             return;
         }
 
         boolean once = args.length > 0 && args[0].equals("--once");
         File selfJar = currentJar();
-        Log.info("daemon starting — jar=" + selfJar.getAbsolutePath());
+        Log.info("daemon starting - jar=" + selfJar.getAbsolutePath());
 
         if (once) {
-            int n = attachNow(selfJar);
-            Log.info("one-shot attach — hooked " + n + " JVMs");
+            int n = injectAllOnce(selfJar);
+            Log.info("one-shot injection - hooked " + n + " JVM(s)");
             return;
         }
 
         installTray(selfJar);
 
-        // Launch the control panel window unless user asked for silent-daemon mode
+        // Launch the control panel window unless asked for silent-daemon mode
         boolean silent = false;
         for (String a : args) if ("--daemon".equals(a) || "--silent".equals(a)) silent = true;
         if (!silent) {
@@ -68,113 +74,69 @@ public final class Loader {
 
         Updater.checkInBackground();
 
-        // one-shot attempt on startup — if MC is already open, you don't have
-        // to click INJECT manually. If not, state becomes NO_MC_FOUND which
-        // the launcher surfaces as a prompt to start Minecraft.
-        new Thread(() -> injectOnce(selfJar), "vanilla-startup-inject").start();
-
-        //noinspection InfiniteLoopStatement
-        while (true) {
-            if (enabled) scanAndAttach(selfJar);
-            try { Thread.sleep(1500L); } catch (InterruptedException ignored) {}
-        }
-    }
-
-    private static void scanAndAttach(File selfJar) {
-        // Log every visible JVM once per scan cycle so we can tell the
-        // difference between "attach API doesn't see the JVM at all" and
-        // "attach API sees it but it doesn't match our needles".
-        List<VirtualMachineDescriptor> visible = VirtualMachine.list();
-        if (emptyScans % 8 == 0) { // every ~12s
-            StringBuilder sb = new StringBuilder("visible JVMs via attach-api (" + visible.size() + "): ");
-            for (VirtualMachineDescriptor d : visible) {
-                sb.append("\n  pid=").append(d.id()).append(" name=").append(d.displayName());
-            }
-            Log.info(sb.toString());
-
-            // Also list every process whose name suggests Java/Minecraft —
-            // these are what our strategy-B scanner probes.
-            StringBuilder sb2 = new StringBuilder("process-table candidates: ");
-            long self = ProcessHandle.current().pid();
-            ProcessHandle.allProcesses().forEach(ph -> {
-                if (ph.pid() == self) return;
-                String exe = ph.info().command().orElse("");
-                String cmd = ph.info().commandLine().orElse("");
-                String hay = (exe + " " + cmd).toLowerCase();
-                for (String n : new String[]{"java","jre","jdk","zulu","temurin","minecraft","modrinth","prism","tlauncher","lunar","fabric"}) {
-                    if (hay.contains(n)) {
-                        sb2.append("\n  pid=").append(ph.pid()).append(" exe=").append(exe);
-                        if (!cmd.isEmpty() && !cmd.equals(exe)) {
-                            sb2.append("\n    cmd=").append(cmd.length() > 160 ? cmd.substring(0, 160) + "…" : cmd);
-                        }
-                        break;
+        // A single scheduler owns automatic injection. The old code started a
+        // one-shot injectOnce thread *and* this scan loop at the same time;
+        // both could inject the same PID and notify twice.
+        Thread autoInjector = new Thread(() -> {
+            while (true) {
+                if (enabled) {
+                    try {
+                        scanAndInject(selfJar);
+                    } catch (Throwable t) {
+                        Log.error("auto-inject scan failed", t);
                     }
                 }
-            });
-            Log.info(sb2.toString());
-        }
+                try {
+                    Thread.sleep(SCAN_INTERVAL_MS);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
+            }
+        }, "vanilla-auto-inject");
+        autoInjector.setDaemon(true);
+        autoInjector.start();
+    }
 
+    /** Scan the process table and inject each fresh Minecraft JVM once. */
+    private static void scanAndInject(File selfJar) {
         List<VirtualMachineDescriptor> mcs = ProcessFinder.findMinecraft();
+        cleanupDeadTargets();
+
         if (mcs.isEmpty()) {
             emptyScans++;
             if (emptyScans == 20 && !warnedNoMc) {   // ~30s of nothing
                 Toast.warn("Vanilla",
-                        "30s of scanning: " + visible.size() + " JVMs visible, none matched Minecraft. " +
-                        "Open log for full list.");
+                        "No Minecraft JVM found yet. Launch Minecraft and Vanilla will hook it automatically.");
                 warnedNoMc = true;
             }
-        } else {
-            emptyScans = 0;
+            return;
         }
+        emptyScans = 0;
+        warnedNoMc = false;
 
         for (VirtualMachineDescriptor d : mcs) {
-            if (ATTACHED.contains(d.id())) continue;
-            Log.info("found candidate pid=" + d.id() + " name=" + d.displayName());
-            try {
-                // attach by PID string — works for both hsperfdata-discovered
-                // descriptors AND the PidDescriptor shim we emit from the
-                // process-table scan path
-                VirtualMachine vm = VirtualMachine.attach(d.id());
-                try {
-                    vm.loadAgent(selfJar.getAbsolutePath(), "injected=true");
-                    ATTACHED.add(d.id());
-                    Log.info("attached pid=" + d.id());
-                    Toast.info("Vanilla", "Hooked into Minecraft (pid " + d.id() + "). Press Right Shift in-game for the menu.");
-                } finally { vm.detach(); }
-            } catch (Throwable t) {
-                Log.error("attach failed pid=" + d.id(), t);
-                Toast.error("Vanilla — attach failed",
-                        "Couldn't attach to Minecraft pid " + d.id() + ". " + t.getClass().getSimpleName() + ": " +
-                        (t.getMessage() == null ? "" : t.getMessage()) +
-                        "  — see " + Log.path());
-            }
-        }
+            long pid = parsePid(d.id());
+            if (pid <= 0 || ATTACHED.contains(pid)) continue;
 
-        // Drop entries for JVMs that have actually exited. We check via
-        // ProcessHandle.of(pid), which works regardless of whether the target
-        // JVM writes hsperfdata — unlike VirtualMachine.list() which was the
-        // bug: it returned empty on no-perfdata JVMs and caused a re-inject
-        // spam loop.
-        ATTACHED.removeIf(id -> {
-            try { return ProcessHandle.of(Long.parseLong(id)).isEmpty(); }
-            catch (NumberFormatException e) { return true; }
-        });
+            long now = System.currentTimeMillis();
+            Long retryAt = RETRY_AFTER.get(pid);
+            if (retryAt != null && now < retryAt) continue;
+
+            String label = friendlyLabel(d);
+            boolean ok = injectIntoInternal(selfJar, d.id(), label, false);
+            if (!ok) RETRY_AFTER.put(pid, System.currentTimeMillis() + AUTO_RETRY_MS);
+        }
     }
 
-    private static int attachNow(File selfJar) throws Exception {
+    private static int injectAllOnce(File selfJar) {
         int n = 0;
         for (VirtualMachineDescriptor d : ProcessFinder.findMinecraft()) {
-            VirtualMachine vm = VirtualMachine.attach(d.id());
-            try { vm.loadAgent(selfJar.getAbsolutePath(), "injected=true"); n++; }
-            finally { vm.detach(); }
+            if (injectIntoInternal(selfJar, d.id(), friendlyLabel(d), true)) n++;
         }
         return n;
     }
 
-    /** User-triggered (or startup) inject. Updates InjectState so the launcher
-     *  UI can show success / specific failure. Prefers native DLL injection
-     *  (when vanilla-injector.exe + vanilla.dll ship alongside us) and falls
-     *  back to the JDK attach API otherwise. */
+    /** User-triggered or tray-triggered inject; picks the first fresh target. */
     public static void injectOnce(File selfJar) {
         InjectState.scanning();
         List<VirtualMachineDescriptor> mcs;
@@ -187,55 +149,101 @@ public final class Loader {
             return;
         }
 
-        injectInto(selfJar, mcs.get(0).id(),
-                   mcs.get(0).displayName() == null ? "Minecraft" : mcs.get(0).displayName());
+        VirtualMachineDescriptor target = mcs.get(0);
+        injectIntoInternal(selfJar, target.id(), friendlyLabel(target), true);
     }
 
-    /** Inject into a specific PID (chosen by the MinecraftChooser dialog). */
+    /** Called by the chooser after He explicitly selects a PID. */
     public static boolean injectInto(File selfJar, String pidStr, String label) {
-        long pid;
-        try { pid = Long.parseLong(pidStr); } catch (NumberFormatException e) { pid = 0; }
-        String niceLabel = label == null ? "Minecraft" : (label.length() > 50 ? label.substring(0, 50) + "..." : label);
+        return injectIntoInternal(selfJar, pidStr, label, true);
+    }
 
-        if (ATTACHED.contains(pidStr)) { InjectState.success(niceLabel, pid); return true; }
-        InjectState.injecting(niceLabel, pid);
-
-        // Prefer native DLL injection — Vape-style, bypasses the Attach API.
-        if (NativeInjector.isAvailable()) {
-            NativeInjector.Result r = NativeInjector.inject(pid);
-            if (r.ok) {
-                ATTACHED.add(pidStr);
-                InjectState.success(niceLabel, pid);
-                Toast.info("Vanilla", "Injected (DLL) into pid " + pid);
-                Log.info("dll inject success pid=" + pid + " :: " + r.message);
-                return true;
-            }
-            Log.warn("dll inject failed pid=" + pid + " :: " + r.message + " — falling back to attach api");
+    private static boolean injectIntoInternal(File selfJar, String pidStr, String label, boolean manual) {
+        long pid = parsePid(pidStr);
+        if (pid <= 0) {
+            return failInjection(0, "invalid PID: " + pidStr);
         }
+        String niceLabel = label == null ? "Minecraft"
+                : (label.length() > 60 ? label.substring(0, 57) + "..." : label);
 
-        // Fallback: JDK Attach API.
-        try {
-            VirtualMachine vm = VirtualMachine.attach(pidStr);
-            try { vm.loadAgent(selfJar.getAbsolutePath(), "injected=attach"); }
-            finally { vm.detach(); }
-            ATTACHED.add(pidStr);
-            InjectState.success(niceLabel, pid);
-            Toast.info("Vanilla", "Injected (attach) into pid " + pid);
-            Log.info("attach inject success pid=" + pid);
+        if (ATTACHED.contains(pid)) {
+            if (manual) InjectState.success(niceLabel, pid);
             return true;
-        } catch (Throwable t) {
-            String why = t.getClass().getSimpleName()
-                    + (t.getMessage() == null ? "" : ": " + t.getMessage());
-            InjectState.failed(why);
-            Toast.error("Vanilla — inject failed", why);
-            Log.error("attach inject failed pid=" + pid, t);
-            return false;
         }
+        // Atomic reservation: only one thread/scan/click can own this PID.
+        if (!IN_FLIGHT.add(pid)) return false;
+
+        try {
+            RETRY_AFTER.remove(pid);
+            InjectState.injecting(niceLabel, pid);
+
+            String via;
+            String detail;
+            if (NativeInjector.isAvailable()) {
+                NativeInjector.Result r = NativeInjector.inject(pid);
+                if (!r.ok) {
+                    return failInjection(pid, "DLL injection failed: " + r.message);
+                }
+                via = "DLL";
+                detail = r.message;
+            } else {
+                // Development / non-Windows fallback only. Windows installs
+                // always ship vanilla-injector.exe + vanilla.dll.
+                try {
+                    VirtualMachine vm = VirtualMachine.attach(pidStr);
+                    try { vm.loadAgent(selfJar.getAbsolutePath(), "injected=attach"); }
+                    finally { vm.detach(); }
+                } catch (Throwable t) {
+                    return failInjection(pid, "attach injection failed: " + shortError(t));
+                }
+                via = "attach API";
+                detail = "agent loaded";
+            }
+
+            ATTACHED.add(pid);
+            RETRY_AFTER.remove(pid);
+            InjectState.success(niceLabel, pid);
+            Toast.info("Vanilla - hooked", "pid " + pid + " via " + via);
+            Log.info("inject success pid=" + pid + " method=" + via + " :: " + detail);
+            return true;
+        } finally {
+            IN_FLIGHT.remove(pid);
+        }
+    }
+
+    private static boolean failInjection(long pid, String why) {
+        Log.warn("inject failed pid=" + pid + " :: " + why);
+        InjectState.failed(why);
+        Toast.error("Vanilla - inject failed", why);
+        return false;
+    }
+
+    private static String shortError(Throwable t) {
+        return t.getClass().getSimpleName() + (t.getMessage() == null ? "" : ": " + t.getMessage());
+    }
+
+    private static long parsePid(String value) {
+        try { return Long.parseLong(value); } catch (Exception e) { return -1L; }
+    }
+
+    private static String friendlyLabel(VirtualMachineDescriptor d) {
+        String name = d.displayName();
+        if (name == null || name.isBlank() || name.startsWith("pid-scan:")) return "Minecraft";
+        return name.length() > 60 ? name.substring(0, 57) + "..." : name;
+    }
+
+    private static boolean isAlive(long pid) {
+        return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+    }
+
+    private static void cleanupDeadTargets() {
+        ATTACHED.removeIf(pid -> !isAlive(pid));
+        RETRY_AFTER.keySet().removeIf(pid -> !isAlive(pid));
     }
 
     private static void installTray(File selfJar) {
         if (!SystemTray.isSupported()) {
-            Log.warn("system tray unsupported — daemon headless");
+            Log.warn("system tray unsupported - daemon headless");
             return;
         }
         try {
@@ -243,12 +251,12 @@ public final class Loader {
             Image icon = buildIcon();
             PopupMenu menu = new PopupMenu();
 
-            MenuItem status = new MenuItem("Vanilla — idle");
+            MenuItem status = new MenuItem("Vanilla - idle");
             status.setEnabled(false);
             menu.add(status);
             menu.addSeparator();
 
-            CheckboxMenuItem onOff = new CheckboxMenuItem("Auto-attach", true);
+            CheckboxMenuItem onOff = new CheckboxMenuItem("Auto-inject", true);
             onOff.addItemListener(e -> enabled = onOff.getState());
             menu.add(onOff);
 
@@ -296,16 +304,17 @@ public final class Loader {
             quit.addActionListener(e -> System.exit(0));
             menu.add(quit);
 
-            TrayIcon ti = new TrayIcon(icon, "Vanilla — idle", menu);
+            TrayIcon ti = new TrayIcon(icon, "Vanilla - idle", menu);
             ti.setImageAutoSize(true);
             tray.add(ti);
             Toast.bind(ti);
 
             new Thread(() -> {
                 while (true) {
-                    String s = ATTACHED.isEmpty() ? "idle" : "hooked (" + ATTACHED.size() + ")";
-                    status.setLabel("Vanilla — " + s);
-                    ti.setToolTip("Vanilla — " + s);
+                    int count = ATTACHED.size();
+                    String s = count == 0 ? "idle" : "hooked (" + count + ")";
+                    status.setLabel("Vanilla - " + s);
+                    ti.setToolTip("Vanilla - " + s);
                     try { Thread.sleep(1500); } catch (InterruptedException ignored) { return; }
                 }
             }, "vanilla-tray-status").start();

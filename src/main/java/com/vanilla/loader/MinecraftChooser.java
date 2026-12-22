@@ -111,8 +111,9 @@ public final class MinecraftChooser {
             if (c == null) return;
             d.dispose();
             new Thread(() -> {
-                boolean ok = injector.attach(String.valueOf(c.pid));
-                Toast.info("Vanilla", ok ? "Injected into pid " + c.pid : "Inject failed for pid " + c.pid);
+                // Loader owns the single success/failure notification so a
+                // manual inject cannot produce two tray popups.
+                injector.attach(String.valueOf(c.pid));
             }, "vanilla-inject-chosen").start();
         });
         foot.add(inject, BorderLayout.EAST);

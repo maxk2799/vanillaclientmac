@@ -1,5 +1,5 @@
 @echo off
-REM Plain javac build — no Gradle needed. Produces build\libs\vanilla-all-1.0.0.jar.
+REM Plain javac build - no Gradle needed. Produces build\libs\vanilla-all-1.0.0.jar.
 REM Pulls ASM + Netty from Maven Central the first time.
 
 setlocal EnableDelayedExpansion
@@ -9,7 +9,8 @@ set CLASSES=%OUT%\classes
 set LIBS=%OUT%\libs
 set DEPS=%OUT%\deps
 
-if not exist "%CLASSES%" mkdir "%CLASSES%"
+if exist "%CLASSES%" rd /s /q "%CLASSES%"
+mkdir "%CLASSES%"
 if not exist "%LIBS%"    mkdir "%LIBS%"
 if not exist "%DEPS%"    mkdir "%DEPS%"
 
@@ -24,12 +25,13 @@ if errorlevel 1 (
 )
 
 REM --- fetch deps ---
-call :fetch asm           asm           9.7
-call :fetch asm-tree      asm-tree      9.7
-call :fetch asm-commons   asm-commons   9.7
-call :fetch asm-util      asm-util      9.7
+set ASM_VERSION=9.11.1
+call :fetch asm           asm           %ASM_VERSION%
+call :fetch asm-tree      asm-tree      %ASM_VERSION%
+call :fetch asm-commons   asm-commons   %ASM_VERSION%
+call :fetch asm-util      asm-util      %ASM_VERSION%
 
-set CP=%DEPS%\asm-9.7.jar;%DEPS%\asm-tree-9.7.jar;%DEPS%\asm-commons-9.7.jar;%DEPS%\asm-util-9.7.jar
+set CP=%DEPS%\asm-%ASM_VERSION%.jar;%DEPS%\asm-tree-%ASM_VERSION%.jar;%DEPS%\asm-commons-%ASM_VERSION%.jar;%DEPS%\asm-util-%ASM_VERSION%.jar
 
 REM --- compile ---
 dir /s /b "%ROOT%src\main\java\*.java" > "%OUT%\sources.txt"
@@ -38,9 +40,10 @@ if errorlevel 1 (echo [vanilla] compile failed & exit /b 1)
 
 REM --- unpack deps into classes dir so they end up in the fat jar ---
 pushd "%CLASSES%"
-for %%J in ("%DEPS%\*.jar") do (
-    "%JAVA_HOME%\bin\jar.exe" xf "%%J"
+for %%N in (asm-%ASM_VERSION%.jar asm-tree-%ASM_VERSION%.jar asm-commons-%ASM_VERSION%.jar asm-util-%ASM_VERSION%.jar) do (
+    "%JAVA_HOME%\bin\jar.exe" xf "%DEPS%\%%N"
 )
+if exist module-info.class del /q module-info.class
 rd /s /q META-INF 2>nul
 popd
 

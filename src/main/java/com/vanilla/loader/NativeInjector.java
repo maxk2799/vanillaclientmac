@@ -45,7 +45,8 @@ public final class NativeInjector {
             File src = currentJar();
             if (src != null) {
                 File dst = new File(dll.getParentFile(), "vanilla-agent.jar");
-                if (!dst.exists() || dst.lastModified() < src.lastModified()) {
+                if (!dst.exists() || dst.length() != src.length()
+                        || dst.lastModified() != src.lastModified()) {
                     java.nio.file.Files.copy(src.toPath(), dst.toPath(),
                             java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 }

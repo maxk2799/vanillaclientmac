@@ -18,7 +18,7 @@ public final class VanillaAgent {
         agentmain(args, inst);
     }
 
-    public static void agentmain(String args, Instrumentation inst) {
+    public static synchronized void agentmain(String args, Instrumentation inst) {
         if (INSTRUMENTATION != null) {
             // Daemon attached us more than once (common if the daemon's
             // "already attached" set got reset by a stale cleanup pass).
@@ -26,6 +26,12 @@ public final class VanillaAgent {
             // up another ClickGUI, event bus, or hotkey listener.
             System.out.println("[vanilla] agent re-attach ignored (already loaded)");
             return;
+        }
+        // Minecraft's Main static initializer forces java.awt.headless=true.
+        // Our HUD/ClickGUI are Swing windows inside the game process; flip it
+        // back before AWT's GraphicsEnvironment is initialized.
+        if ("true".equalsIgnoreCase(System.getProperty("java.awt.headless", "false"))) {
+            System.setProperty("java.awt.headless", "false");
         }
         INSTRUMENTATION = inst;
         System.out.println("[vanilla] agent in. args=" + args);

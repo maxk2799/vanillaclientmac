@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Toast {
 
-    private static final long DEDUPE_MS = 10_000L;
+    private static final long DEDUPE_MS = 60_000L;
     private static volatile TrayIcon TRAY;
     private static final ConcurrentHashMap<String, Long> LAST = new ConcurrentHashMap<>();
 
