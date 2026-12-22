@@ -48,6 +48,13 @@ public final class SelfInstaller {
             if (self == null) return false; // running from gradle/.jar — skip
             File installExe = new File(INSTALL_DIR, "Vanilla.exe");
             if (self.getAbsolutePath().equalsIgnoreCase(installExe.getAbsolutePath())) {
+                // The jpackage EXE installer creates the Start Menu shortcut
+                // but has no login-startup option. Ensure the user-level
+                // Startup shortcut exists when launched from the installed
+                // GUI launcher. (Login passes --daemon and skips maybeInstall.)
+                File startup = new File(System.getenv("APPDATA")
+                        + "\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Vanilla.lnk");
+                if (!startup.exists()) createStartupShortcut(self);
                 return false; // already running from install
             }
             if (installExe.exists()) {

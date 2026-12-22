@@ -12,9 +12,12 @@ import java.nio.charset.StandardCharsets;
  *   <install>\Vanilla.exe
  *   <install>\app\vanilla-all-X.X.X.jar      <- we're loaded from here
  *   <install>\runtime\...
- *   <install>\vanilla-injector.exe           <- shipped by workflow
- *   <install>\vanilla.dll                    <- shipped by workflow
- *   <install>\vanilla-agent.jar              <- copy of the fat jar DLL reads
+ *   <install>\vanilla-injector.exe           <- portable app-image layout
+ *   <install>\vanilla.dll
+ *   <install>\vanilla-agent.jar
+ *
+ * The native files may also live beside the jar in <install>\app\ (the
+ * jpackage EXE-installer layout puts the whole --input directory there).
  *
  * If the native pieces aren't present (dev build / mac), returns false and
  * callers should fall back to the JDK attach-API path.
@@ -78,25 +81,26 @@ public final class NativeInjector {
     }
 
     private static File findInjector() {
-        File root = installRoot();
-        if (root == null) return null;
-        File f = new File(root, "vanilla-injector.exe");
-        return f.exists() ? f : null;
+        return findNearInstall("vanilla-injector.exe");
     }
 
     private static File findDll() {
-        File root = installRoot();
-        if (root == null) return null;
-        File f = new File(root, "vanilla.dll");
-        return f.exists() ? f : null;
+        return findNearInstall("vanilla.dll");
     }
 
-    private static File installRoot() {
+    /** Look next to the jar first (installer app/), then in the app-image root. */
+    private static File findNearInstall(String name) {
         File jar = currentJar();
         if (jar == null) return null;
-        File app  = jar.getParentFile();                     // .../app
-        File root = app == null ? null : app.getParentFile();// .../
-        return root;
+        File app = jar.getParentFile();
+        if (app == null) return null;
+        File[] dirs = { app, app.getParentFile() };
+        for (File dir : dirs) {
+            if (dir == null) continue;
+            File f = new File(dir, name);
+            if (f.isFile()) return f;
+        }
+        return null;
     }
 
     private static File currentJar() {
