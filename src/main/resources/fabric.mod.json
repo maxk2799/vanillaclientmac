@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "vanillaclient",
+  "version": "${version}",
+  "name": "Vanilla Client",
+  "description": "Minecraft cheat client with 28+ modules - AutoDetap, Killaura, ESP, and more!",
+  "authors": ["Vanilla"],
+  "contact": {
+    "homepage": "https://github.com/maxk2799/vanillaclientmac",
+    "sources": "https://github.com/maxk2799/vanillaclientmac"
+  },
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.vanilla.fabric.VanillaFabricMod"],
+    "client": ["com.vanilla.fabric.VanillaFabricClient"]
+  },
+  "mixins": ["vanilla.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

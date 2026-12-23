@@ -1,79 +1,48 @@
 plugins {
-    id 'java'
-    id 'application'
+    id 'fabric-loom' version '1.7-SNAPSHOT'
+    id 'maven-publish'
 }
 
-group = 'com.vanilla'
 version = project.hasProperty('releaseVersion') ? project.property('releaseVersion') : '1.21.11'
+group = 'com.vanilla'
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+base {
+    archivesName = 'vanilla-fabric'
 }
 
 repositories {
     mavenCentral()
+    maven { url 'https://maven.fabricmc.net/' }
 }
 
 dependencies {
+    minecraft 'com.mojang:minecraft:1.21.1'
+    mappings 'net.fabricmc:yarn:1.21.1+build.3:v2'
+    modImplementation 'net.fabricmc:fabric-loader:0.16.0'
+    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.104.0+1.21.1'
+    
     implementation 'org.ow2.asm:asm:9.11.1'
     implementation 'org.ow2.asm:asm-tree:9.11.1'
     implementation 'org.ow2.asm:asm-commons:9.11.1'
     implementation 'org.ow2.asm:asm-util:9.11.1'
-    
-    compileOnly 'io.netty:netty-all:4.1.100.Final'
 }
 
-application {
-    mainClass = 'com.vanilla.loader.Loader'
+loom {
+    accessWidenerPath = file("src/main/resources/vanilla.accesswidener")
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 21
+}
+
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
 }
 
 jar {
-    manifest {
-        attributes(
-            'Main-Class': 'com.vanilla.loader.Loader',
-            'Premain-Class': 'com.vanilla.agent.VanillaAgent',
-            'Agent-Class': 'com.vanilla.agent.VanillaAgent',
-            'Can-Redefine-Classes': 'true',
-            'Can-Retransform-Classes': 'true'
-        )
+    from("LICENSE") {
+        rename { "${it}_${project.base.archivesName.get()}" }
     }
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    archiveBaseName = 'vanilla'
-    
-    from {
-        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
-    }
-    exclude 'META-INF/*.RSA', 'META-INF/*.SF', 'META-INF/*.DSA', 'module-info.class'
-}
-
-tasks.register('fatJar', Jar) {
-    group = 'build'
-    archiveBaseName = 'vanilla-all'
-    manifest {
-        attributes(
-            'Main-Class': 'com.vanilla.loader.Loader',
-            'Premain-Class': 'com.vanilla.agent.VanillaAgent',
-            'Agent-Class': 'com.vanilla.agent.VanillaAgent',
-            'Can-Redefine-Classes': 'true',
-            'Can-Retransform-Classes': 'true'
-        )
-    }
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from sourceSets.main.output
-    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
-    exclude 'META-INF/*.RSA', 'META-INF/*.SF', 'META-INF/*.DSA', 'module-info.class'
-}
-
-tasks.register('simpleJar', Jar) {
-    group = 'build'
-    description = 'Simple JAR with just cheats (no injection) - includes all dependencies'
-    archiveBaseName = 'vanilla-simple'
-    manifest {
-        attributes('Main-Class': 'com.vanilla.SimpleLauncher')
-    }
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from sourceSets.main.output
-    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
-    exclude 'META-INF/*.RSA', 'META-INF/*.SF', 'META-INF/*.DSA', 'module-info.class'
 }
