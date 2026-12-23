@@ -7,10 +7,12 @@ import com.vanilla.Vanilla;
 import com.vanilla.gui.ClickGUI;
 import com.vanilla.loader.Log;
 import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
 import org.lwjgl.glfw.GLFW;
 
 public class VanillaFabricClient implements ClientModInitializer {
+    
+    private KeyBinding toggleGuiKey;
+    private KeyBinding killKey;
     
     @Override
     public void onInitializeClient() {
@@ -20,19 +22,17 @@ public class VanillaFabricClient implements ClientModInitializer {
         Vanilla.GUI.initialise();
         
         // Register Right Shift keybinding
-        KeyBinding toggleGuiKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+        toggleGuiKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
             "key.vanilla.toggle_gui",
-            InputUtil.Type.KEYSYM,
             GLFW.GLFW_KEY_RIGHT_SHIFT,
-            "Vanilla Client"
+            "Vanilla"
         ));
         
         // Register End keybinding for kill
-        KeyBinding killKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+        killKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
             "key.vanilla.kill",
-            InputUtil.Type.KEYSYM,
             GLFW.GLFW_KEY_END,
-            "Vanilla Client"
+            "Vanilla"
         ));
         
         // Tick event - check for key presses
