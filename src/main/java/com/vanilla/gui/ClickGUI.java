@@ -14,13 +14,15 @@ public final class ClickGUI {
     }
     
     public void toggle() {
-        if (frame != null && frame.isVisible()) {
-            frame.setVisible(false);
-            isOpen = false;
-            Log.info("GUI closed");
-        } else {
-            open();
-        }
+        SwingUtilities.invokeLater(() -> {
+            if (frame != null && frame.isVisible()) {
+                frame.setVisible(false);
+                isOpen = false;
+                Log.info("GUI closed");
+            } else {
+                open();
+            }
+        });
     }
     
     private void open() {
@@ -33,36 +35,24 @@ public final class ClickGUI {
         }
         
         try {
-            frame = new JFrame("Vanilla " + Vanilla.VERSION);
+            frame = new JFrame("Vanilla");
             frame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
-            frame.setSize(400, 500);
+            frame.setSize(300, 100);
             frame.setLocationRelativeTo(null);
             frame.setAlwaysOnTop(true);
             
-            JPanel panel = new JPanel(new GridLayout(0, 1, 5, 5));
-            panel.setBackground(new Color(30, 30, 30));
-            panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+            JLabel label = new JLabel("VANILLA CLIENT\nLoaded!", SwingConstants.CENTER);
+            label.setFont(new Font("Arial", Font.BOLD, 16));
+            label.setForeground(Color.WHITE);
             
-            JLabel title = new JLabel("VANILLA CLIENT", SwingConstants.CENTER);
-            title.setForeground(Color.WHITE);
-            title.setFont(new Font("Arial", Font.BOLD, 24));
-            panel.add(title);
-            
-            JLabel status = new JLabel("Modules: " + Vanilla.MODULES.all().size(), SwingConstants.CENTER);
-            status.setForeground(new Color(200, 200, 200));
-            panel.add(status);
-            
-            JButton closeBtn = new JButton("Close");
-            closeBtn.addActionListener(e -> {
-                frame.setVisible(false);
-                isOpen = false;
-            });
-            panel.add(closeBtn);
+            JPanel panel = new JPanel();
+            panel.setBackground(new Color(50, 50, 50));
+            panel.add(label);
             
             frame.setContentPane(panel);
             frame.setVisible(true);
             isOpen = true;
-            Log.info("GUI built and opened");
+            Log.info("GUI opened successfully");
         } catch (Exception e) {
             Log.error("Failed to open GUI", e);
         }
