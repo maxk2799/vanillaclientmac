@@ -20,9 +20,7 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            jpackage_type: app-image
           - os: macos-latest
-            jpackage_type: dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -73,57 +71,56 @@ jobs:
           Expand-Archive -Path wix314.zip -DestinationPath wix314
           "$PWD\wix314" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Build jpackage (macos)
+      - name: Build DMG (macos)
         if: matrix.os == 'macos-latest'
-        shell: bash
         run: |
           mkdir -p build/dist
-          JAR="vanilla-all-${{ steps.ver.outputs.version }}.jar"
           jpackage --type dmg --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
-            --description "Vanilla Client" --dest build/dist --input build/libs --main-jar $JAR \
-            --main-class com.vanilla.loader.Loader --mac-package-name Vanilla --mac-package-identifier com.vanilla.client \
+            --description "Vanilla Client" --dest build/dist --input build/libs \
+            --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar --main-class com.vanilla.loader.Loader \
+            --mac-package-name Vanilla --mac-package-identifier com.vanilla.client \
             --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
             --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
 
-      - name: Build jpackage (windows)
+      - name: Build app-image (windows)
         if: matrix.os == 'windows-latest'
-        shell: bash
+        shell: pwsh
         run: |
           mkdir -p build/dist
-          JAR="vanilla-all-${{ steps.ver.outputs.version }}.jar"
-          jpackage --type app-image --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
-            --description "Vanilla Client" --dest build/dist --input build/libs --main-jar $JAR \
-            --main-class com.vanilla.loader.Loader \
-            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
-            --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
+          $jar = "vanilla-all-${{ steps.ver.outputs.version }}.jar"
+          jpackage --type app-image --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla `
+            --description "Vanilla Client" --dest build/dist --input build/libs --main-jar $jar `
+            --main-class com.vanilla.loader.Loader `
+            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki `
+            --java-options "-Xms64m" --java-options "-Xmx256m" --java-options "-Dvanilla.version=${{ steps.ver.outputs.version }}"
 
       - name: Stage native (windows)
         if: matrix.os == 'windows-latest'
-        shell: bash
+        shell: pwsh
         run: |
-          cp build/native/vanilla-injector.exe build/dist/Vanilla/
-          cp build/native/vanilla.dll build/dist/Vanilla/
-          cp build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/dist/Vanilla/vanilla-agent.jar
+          Copy-Item build/native/vanilla-injector.exe build/dist/Vanilla/
+          Copy-Item build/native/vanilla.dll build/dist/Vanilla/
+          Copy-Item build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/dist/Vanilla/vanilla-agent.jar
 
       - name: Zip portable (windows)
         if: matrix.os == 'windows-latest'
-        shell: bash
-        run: cd build/dist && 7z a -tzip "Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" Vanilla
+        shell: pwsh
+        run: Compress-Archive -Path build/dist/Vanilla -DestinationPath "build/dist/Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" -Force
 
       - name: Build EXE (windows)
         if: matrix.os == 'windows-latest'
-        shell: bash
+        shell: pwsh
         run: |
           mkdir -p build/installer-input build/installer-dist
-          cp build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/installer-input/
-          cp build/native/vanilla-injector.exe build/installer-input/
-          cp build/native/vanilla.dll build/installer-input/
-          jpackage --type exe --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
-            --description "Vanilla Client" --dest build/installer-dist --input build/installer-input \
-            --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar --main-class com.vanilla.loader.Loader \
-            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
-            --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }} \
-            --win-dir-chooser --win-menu --win-menu-group Vanilla --win-shortcut --win-per-user-install \
+          Copy-Item build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/installer-input/
+          Copy-Item build/native/vanilla-injector.exe build/installer-input/
+          Copy-Item build/native/vanilla.dll build/installer-input/
+          jpackage --type exe --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla `
+            --description "Vanilla Client" --dest build/installer-dist --input build/installer-input `
+            --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar --main-class com.vanilla.loader.Loader `
+            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki `
+            --java-options "-Xms64m" --java-options "-Xmx256m" --java-options "-Dvanilla.version=${{ steps.ver.outputs.version }}" `
+            --win-dir-chooser --win-menu --win-menu-group Vanilla --win-shortcut --win-per-user-install `
             --win-upgrade-uuid 8e1b1e78-7e34-4a89-9f0b-6b2db9148f1a
 
       - name: Upload
