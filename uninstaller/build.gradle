@@ -1,0 +1,33 @@
+plugins {
+    id 'java'
+    id 'application'
+}
+
+group = 'com.vanilla'
+version = '1.0.0'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+repositories {
+    mavenCentral()
+}
+
+application {
+    mainClass = 'com.vanilla.uninstaller.VanillaUninstaller'
+}
+
+jar {
+    manifest {
+        attributes('Main-Class': 'com.vanilla.uninstaller.VanillaUninstaller')
+    }
+}
+
+tasks.register('fatJar', Jar) {
+    archiveBaseName = 'vanilla-uninstaller'
+    from sourceSets.main.output
+    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
+    exclude 'META-INF/*.RSA', 'META-INF/*.SF', 'META-INF/*.DSA', 'module-info.class'
+}
