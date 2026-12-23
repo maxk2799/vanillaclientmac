@@ -8,7 +8,6 @@ import com.vanilla.loader.Log;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.GameOptions;
 import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
 import org.lwjgl.glfw.GLFW;
 
 public class VanillaFabricClient implements ClientModInitializer {
@@ -22,10 +21,9 @@ public class VanillaFabricClient implements ClientModInitializer {
         // Initialize GUI
         Vanilla.GUI.initialise();
         
-        // Create key binding with 4 params: (translationKey, type, keyCode, category)
+        // Create key binding with 3 params: (translationKey, keyCode, category)
         toggleGuiKey = new KeyBinding(
             "key.vanilla.toggle_gui",
-            InputUtil.Type.KEYSYM,
             GLFW.GLFW_KEY_RIGHT_SHIFT,
             "Vanilla Client"
         );
