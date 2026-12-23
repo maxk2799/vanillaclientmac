@@ -22,6 +22,16 @@ public final class ClickGUI {
     public boolean isOpen = false;
 
     public void initialise() {
+        // Initialize AWT on EDT
+        SwingUtilities.invokeLater(() -> {
+            try {
+                // Force non-headless mode
+                System.setProperty("java.awt.headless", "false");
+                com.vanilla.loader.Log.info("ClickGUI AWT initialised");
+            } catch (Exception e) {
+                com.vanilla.loader.Log.error("AWT init error", e);
+            }
+        });
         com.vanilla.loader.Log.info("ClickGUI initialised - Right Shift to toggle");
     }
     
@@ -35,13 +45,15 @@ public final class ClickGUI {
     }
     
     public void toggle() {
-        if (frame != null && frame.isVisible()) {
-            frame.setVisible(false);
-            isOpen = false;
-            com.vanilla.loader.Log.info("ClickGUI closed");
-        } else {
-            open();
-        }
+        SwingUtilities.invokeLater(() -> {
+            if (frame != null && frame.isVisible()) {
+                frame.setVisible(false);
+                isOpen = false;
+                com.vanilla.loader.Log.info("ClickGUI closed");
+            } else {
+                open();
+            }
+        });
     }
 
     private void open() {
@@ -53,28 +65,34 @@ public final class ClickGUI {
             com.vanilla.loader.Log.info("ClickGUI opened (already built)");
             return; 
         }
-        SwingUtilities.invokeLater(this::buildFrame);
+        buildFrame();
     }
 
     private void buildFrame() {
-        frame = new JFrame("Vanilla " + Vanilla.VERSION);
-        frame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
-        frame.setSize(480, 600);
-        frame.setLocation(100, 100);
-        frame.setAlwaysOnTop(true);
-        frame.setUndecorated(true);
-        
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(new Color(20, 20, 25));
+        try {
+            frame = new JFrame("Vanilla " + Vanilla.VERSION);
+            frame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
+            frame.setSize(480, 600);
+            frame.setLocation(100, 100);
+            frame.setAlwaysOnTop(true);
+            frame.setUndecorated(true);
+            
+            JPanel root = new JPanel(new BorderLayout());
+            root.setBackground(new Color(20, 20, 25));
 
-        root.add(buildHeader(), BorderLayout.NORTH);
-        root.add(buildSidebar(), BorderLayout.WEST);
-        root.add(buildRight(),   BorderLayout.CENTER);
+            root.add(buildHeader(), BorderLayout.NORTH);
+            root.add(buildSidebar(), BorderLayout.WEST);
+            root.add(buildRight(),   BorderLayout.CENTER);
 
-        frame.setContentPane(root);
-        frame.setVisible(true);
-        isOpen = true;
-        com.vanilla.loader.Log.info("ClickGUI built and opened");
+            frame.setContentPane(root);
+            frame.setVisible(true);
+            isOpen = true;
+            com.vanilla.loader.Log.info("ClickGUI built and opened");
+        } catch (HeadlessException e) {
+            com.vanilla.loader.Log.error("Headless exception - GUI cannot open", e);
+        } catch (Exception e) {
+            com.vanilla.loader.Log.error("Failed to build GUI", e);
+        }
     }
     
     private JPanel buildHeader() {
