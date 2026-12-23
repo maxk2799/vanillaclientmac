@@ -5,11 +5,14 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import com.vanilla.Vanilla;
 import com.vanilla.gui.ClickGUI;
 import com.vanilla.loader.Log;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.GameOptions;
+import net.minecraft.client.option.KeyBinding;
 import org.lwjgl.glfw.GLFW;
 
 public class VanillaFabricClient implements ClientModInitializer {
     
-    private static boolean lastShift = false;
+    private KeyBinding toggleGuiKey;
     
     @Override
     public void onInitializeClient() {
@@ -18,32 +21,45 @@ public class VanillaFabricClient implements ClientModInitializer {
         // Initialize GUI
         Vanilla.GUI.initialise();
         
+        // Create key binding exactly like your other mod
+        toggleGuiKey = new KeyBinding(
+            "key.vanilla.toggle_gui",
+            GLFW.GLFW_KEY_RIGHT_SHIFT,
+            "Vanilla Client"
+        );
+        
+        // Register the key binding using reflection (same as your mod)
+        try {
+            java.lang.reflect.Field allKeysField = GameOptions.class.getDeclaredField("allKeys");
+            allKeysField.setAccessible(true);
+            KeyBinding[] currentKeys = (KeyBinding[]) allKeysField.get(MinecraftClient.getInstance().options);
+            
+            KeyBinding[] newKeys = new KeyBinding[currentKeys.length + 1];
+            System.arraycopy(currentKeys, 0, newKeys, 0, currentKeys.length);
+            newKeys[currentKeys.length] = toggleGuiKey;
+            
+            allKeysField.set(MinecraftClient.getInstance().options, newKeys);
+            
+            Log.info("KeyBinding registered successfully!");
+        } catch (Exception e) {
+            Log.error("Failed to register keybinding", e);
+            e.printStackTrace();
+        }
+        
         // Tick event
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            // Poll GLFW events
-            GLFW.glfwPollEvents();
-            
-            long window = client.getWindow().getHandle();
-            
-            // Check both shift keys
-            int leftShift = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SHIFT);
-            int rightShift = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT);
-            
-            Log.info("Left: " + leftShift + ", Right: " + rightShift + " (PRESS=" + GLFW.GLFW_PRESS + ")");
-            
-            boolean shiftPressed = (leftShift == GLFW.GLFW_PRESS || rightShift == GLFW.GLFW_PRESS) && !lastShift;
-            if (shiftPressed) {
-                Log.info("SHIFT PRESSED! Toggling GUI");
+            // Check if key was pressed
+            if (toggleGuiKey.wasPressed()) {
+                Log.info("RIGHT SHIFT WAS PRESSED! Toggling GUI");
                 Vanilla.GUI.toggle();
-                Log.info("GUI: " + (Vanilla.GUI.isOpen ? "OPEN" : "CLOSED"));
+                Log.info("GUI toggled: " + (Vanilla.GUI.isOpen ? "OPEN" : "CLOSED"));
             }
-            lastShift = (leftShift == GLFW.GLFW_PRESS || rightShift == GLFW.GLFW_PRESS);
             
             // Update modules
             Vanilla.onClientTick();
         });
         
-        Log.info("Vanilla Client loaded!");
-        Log.info("Press Shift to open GUI");
+        Log.info("Vanilla Client loaded successfully!");
+        Log.info("Press Right Shift to open GUI");
     }
 }
