@@ -2,68 +2,53 @@ package com.vanilla.gui;
 
 import com.vanilla.Vanilla;
 import com.vanilla.loader.Log;
-import javax.swing.*;
-import java.awt.*;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 
 public final class ClickGUI {
-    private JFrame frame;
     public boolean isOpen = false;
     
     public void initialise() {
         Log.info("ClickGUI ready");
-    }
-    
-    public void toggle() {
-        SwingUtilities.invokeLater(() -> {
-            if (frame != null && frame.isVisible()) {
-                frame.setVisible(false);
-                isOpen = false;
-                Log.info("GUI closed");
-            } else {
-                open();
+        
+        HudRenderCallback.EVENT.register((context, delta) -> {
+            if (isOpen) {
+                render(context);
             }
         });
     }
     
-    private void open() {
-        if (frame != null) {
-            frame.setVisible(true);
-            frame.toFront();
-            isOpen = true;
-            Log.info("GUI opened");
-            return;
-        }
+    public void toggle() {
+        isOpen = !isOpen;
+        Log.info("GUI " + (isOpen ? "opened" : "closed"));
+    }
+    
+    private void render(DrawContext context) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        int centerX = mc.getWindow().getScaledWidth() / 2;
+        int y = 50;
         
-        try {
-            frame = new JFrame("Vanilla");
-            frame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
-            frame.setSize(300, 100);
-            frame.setLocationRelativeTo(null);
-            frame.setAlwaysOnTop(true);
-            
-            JLabel label = new JLabel("VANILLA CLIENT\nLoaded!", SwingConstants.CENTER);
-            label.setFont(new Font("Arial", Font.BOLD, 16));
-            label.setForeground(Color.WHITE);
-            
-            JPanel panel = new JPanel();
-            panel.setBackground(new Color(50, 50, 50));
-            panel.add(label);
-            
-            frame.setContentPane(panel);
-            frame.setVisible(true);
-            isOpen = true;
-            Log.info("GUI opened successfully");
-        } catch (Exception e) {
-            Log.error("Failed to open GUI", e);
-        }
+        // Draw background box
+        context.fill(centerX - 150, y, centerX + 150, y + 80, 0xFF202025);
+        
+        // Draw title
+        context.drawCenteredTextWithShadow(mc.textRenderer, "VANILLA CLIENT", 
+            centerX, y + 10, 0xFF00FF00);
+        
+        // Draw module count
+        context.drawCenteredTextWithShadow(mc.textRenderer, 
+            "Modules: " + Vanilla.MODULES.all().size(), 
+            centerX, y + 35, 0xFFFFFFFF);
+        
+        // Draw toggle hint
+        context.drawCenteredTextWithShadow(mc.textRenderer, 
+            "Press Right Shift to close", 
+            centerX, y + 55, 0xFFAAAAAA);
     }
     
     public void dispose() {
-        if (frame != null) {
-            frame.dispose();
-            frame = null;
-            isOpen = false;
-        }
+        isOpen = false;
     }
     
     public void render() {}

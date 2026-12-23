@@ -12,9 +12,6 @@ public class VanillaFabricClient implements ClientModInitializer {
     
     @Override
     public void onInitializeClient() {
-        // Fix headless mode
-        System.setProperty("java.awt.headless", "false");
-        
         Log.info("Vanilla Client loading...");
         Vanilla.boot();
         
