@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "vanillaclient",
-  "version": "${version}",
+  "version": "1.21.11",
   "name": "Vanilla Client",
   "description": "Minecraft cheat client with 28+ modules - AutoDetap, Killaura, ESP, and more!",
   "authors": ["Vanilla"],
