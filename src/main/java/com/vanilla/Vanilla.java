@@ -8,14 +8,11 @@ import com.vanilla.hook.MinecraftAccess;
 import com.vanilla.hook.PacketHook;
 import com.vanilla.module.ModuleManager;
 
-/**
- * Root client singleton. Everything lives behind this.
- */
 public final class Vanilla {
 
     public static final String NAME    = "Vanilla";
-    public static final String VERSION = "1.0.1";
-    public static final String TARGET_MC = "26.4 (Deep Freeze)";
+    public static final String VERSION = "1.21.11";
+    public static final String TARGET_MC = "1.21.11";
 
     public static final EventBus      EVENTS    = new EventBus();
     public static final ModuleManager MODULES   = new ModuleManager();
@@ -41,16 +38,13 @@ public final class Vanilla {
             PacketHook.installChannelInterceptor();
             GUI.initialise();
             
-            // Retransform already loaded classes
             retransformAlreadyLoaded();
             
             com.vanilla.loader.Log.info("boot complete, modules=" + MODULES.all().size());
             
-            // Show overlay notification
             com.vanilla.gui.Overlay.flash("VANILLA INJECTED",
                     MODULES.all().size() + " modules loaded • Right Shift for menu", 5000);
             
-            // Start HUD
             com.vanilla.gui.Hud.start();
             
             com.vanilla.loader.Log.info("Vanilla injected successfully!");

@@ -57,7 +57,7 @@ public final class ClickGUI {
     }
 
     private void buildFrame() {
-        frame = new JFrame("Vanilla Client");
+        frame = new JFrame("Vanilla " + Vanilla.VERSION);
         frame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
         frame.setSize(480, 600);
         frame.setLocation(100, 100);
