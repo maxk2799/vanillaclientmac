@@ -126,7 +126,7 @@ public final class ClickGUI {
             context.fill(x, y, x + w, y + h, color);
             
             String text = (enabled ? "[ON] " : "[OFF] ") + module.name;
-            context.drawTextWithShadow(mc.textRenderer, text, x + 5, y + 5, 0xFFFFFFFF);
+            context.drawText(mc.textRenderer, text, x + 5, y + 5, 0xFFFFFFFF, false);
             
             if (hovered) {
                 context.fill(x, y, x + w, y + h, 0x50FFFFFF);
