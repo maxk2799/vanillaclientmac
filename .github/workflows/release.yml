@@ -14,14 +14,8 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-          - os: macos-latest
-    runs-on: ${{ matrix.os }}
+  build-macos:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -33,7 +27,6 @@ jobs:
 
       - name: Get version
         id: ver
-        shell: bash
         run: |
           if [[ "${{ github.event_name }}" == "push" ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
@@ -43,18 +36,59 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Build jar
-        shell: bash
         run: |
-          chmod +x gradlew
           ./gradlew fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
           ls build/libs/
 
+      - name: Build DMG
+        run: |
+          jpackage --type dmg --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
+            --description "Vanilla Client" --dest build/dist --input build/libs \
+            --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar --main-class com.vanilla.loader.Loader \
+            --mac-package-name Vanilla --mac-package-identifier com.vanilla.client \
+            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
+            --java-options "-Xms64m" --java-options "-Xmx256m" --java-options "-Dvanilla.version=${{ steps.ver.outputs.version }}"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            build/dist/*.dmg
+            build/libs/vanilla-all-*.jar
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Get version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "push") {
+            $VERSION = "${{ github.ref_name }}".Substring(1)
+          } else {
+            $VERSION = "${{ github.event.inputs.version }}"
+          }
+          echo "version=$VERSION" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Build jar
+        shell: pwsh
+        run: |
+          .\gradlew.bat fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
+          Get-ChildItem build/libs/
+
       - name: Setup MSVC
-        if: matrix.os == 'windows-latest'
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Build native (windows)
-        if: matrix.os == 'windows-latest'
+      - name: Build native
         shell: cmd
         run: |
           mkdir build\native 2>nul
@@ -64,60 +98,36 @@ jobs:
           popd
 
       - name: Install WiX
-        if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile wix314.zip
           Expand-Archive -Path wix314.zip -DestinationPath wix314
           "$PWD\wix314" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Build DMG (macos)
-        if: matrix.os == 'macos-latest'
-        run: |
-          mkdir -p build/dist
-          jpackage --type dmg --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
-            --description "Vanilla Client" --dest build/dist --input build/libs \
-            --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar --main-class com.vanilla.loader.Loader \
-            --mac-package-name Vanilla --mac-package-identifier com.vanilla.client \
-            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
-            --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
-
-      - name: Build app-image (windows)
-        if: matrix.os == 'windows-latest'
+      - name: Build portable
         shell: pwsh
         run: |
-          mkdir -p build/dist
           $jar = "vanilla-all-${{ steps.ver.outputs.version }}.jar"
           jpackage --type app-image --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla `
             --description "Vanilla Client" --dest build/dist --input build/libs --main-jar $jar `
             --main-class com.vanilla.loader.Loader `
             --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki `
             --java-options "-Xms64m" --java-options "-Xmx256m" --java-options "-Dvanilla.version=${{ steps.ver.outputs.version }}"
-
-      - name: Stage native (windows)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
           Copy-Item build/native/vanilla-injector.exe build/dist/Vanilla/
           Copy-Item build/native/vanilla.dll build/dist/Vanilla/
-          Copy-Item build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/dist/Vanilla/vanilla-agent.jar
+          Compress-Archive -Path build/dist/Vanilla -DestinationPath "build/dist/Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" -Force
 
-      - name: Zip portable (windows)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: Compress-Archive -Path build/dist/Vanilla -DestinationPath "build/dist/Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" -Force
-
-      - name: Build EXE (windows)
-        if: matrix.os == 'windows-latest'
+      - name: Build EXE
         shell: pwsh
         run: |
-          mkdir -p build/installer-input build/installer-dist
-          Copy-Item build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/installer-input/
+          $jar = "vanilla-all-${{ steps.ver.outputs.version }}.jar"
+          mkdir -p build/installer-input
+          Copy-Item build/libs/$jar build/installer-input/
           Copy-Item build/native/vanilla-injector.exe build/installer-input/
           Copy-Item build/native/vanilla.dll build/installer-input/
           jpackage --type exe --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla `
             --description "Vanilla Client" --dest build/installer-dist --input build/installer-input `
-            --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar --main-class com.vanilla.loader.Loader `
+            --main-jar $jar --main-class com.vanilla.loader.Loader `
             --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki `
             --java-options "-Xms64m" --java-options "-Xmx256m" --java-options "-Dvanilla.version=${{ steps.ver.outputs.version }}" `
             --win-dir-chooser --win-menu --win-menu-group Vanilla --win-shortcut --win-per-user-install `
@@ -126,16 +136,14 @@ jobs:
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.os }}
+          name: windows
           path: |
-            build/dist/*.dmg
             build/dist/*.zip
             build/installer-dist/*.exe
             build/libs/vanilla-all-*.jar
-          if-no-files-found: error
 
   release:
-    needs: build
+    needs: [build-macos, build-windows]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
