@@ -51,9 +51,9 @@ public final class KeyBridge {
             if (b == glfwKey) {
                 try {
                     m.toggle();
-                    com.vanilla.loader.Log.info("Module toggled: " + m.name());
+                    com.vanilla.loader.Log.info("Module toggled: " + m.name);
                 } catch (Throwable t) {
-                    com.vanilla.loader.Log.error("Failed to toggle module " + m.name(), t);
+                    com.vanilla.loader.Log.error("Failed to toggle module " + m.name, t);
                 }
             }
         }
