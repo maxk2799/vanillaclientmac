@@ -15,44 +15,6 @@ permissions:
   contents: write
 
 jobs:
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Get version
-        id: ver
-        run: |
-          VER="${{ github.event_name == 'push' && github.ref_name || github.event.inputs.version }}"
-          [[ "$VER" == v* ]] && VER="${VER#v}"
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-
-      - name: Build jar
-        run: ./gradlew fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
-
-      - name: Build DMG
-        run: |
-          jpackage --type dmg --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
-            --description "Vanilla Client" --dest build/dist --input build/libs \
-            --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar --main-class com.vanilla.loader.Loader \
-            --mac-package-name Vanilla --mac-package-identifier com.vanilla.client \
-            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
-            --java-options "-Xms64m" --java-options "-Xmx256m" --java-options "-Dvanilla.version=${{ steps.ver.outputs.version }}"
-
-      - name: Upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: |
-            build/dist/*.dmg
-            build/libs/vanilla-all-*.jar
-
   build-windows:
     runs-on: windows-latest
     steps:
@@ -66,7 +28,6 @@ jobs:
 
       - name: Get version
         id: ver
-        shell: pwsh
         run: |
           $VER = "${{ github.event_name == 'push' && github.ref_name || github.event.inputs.version }}"
           if ($VER.StartsWith("v")) {
@@ -75,14 +36,12 @@ jobs:
           echo "version=$VER" >> $env:GITHUB_OUTPUT
 
       - name: Build jar
-        shell: cmd
         run: gradlew.bat fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
 
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Build native
-        shell: pwsh
         run: |
           New-Item -ItemType Directory -Path build\native -Force | Out-Null
           $files = @('injector.cpp', 'vanilla-dll.cpp')
@@ -93,14 +52,12 @@ jobs:
           }
 
       - name: Install WiX
-        shell: pwsh
         run: |
           Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile wix314.zip
           Expand-Archive -Path wix314.zip -DestinationPath wix314
           "$PWD\wix314" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Build portable
-        shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           jpackage --type app-image --name Vanilla --app-version $v --vendor Vanilla `
@@ -113,7 +70,6 @@ jobs:
           Compress-Archive -Path build/dist/Vanilla -DestinationPath "build/dist/Vanilla-portable-windows-x64-$v.zip" -Force
 
       - name: Build EXE
-        shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           New-Item -ItemType Directory -Path build/installer-input -Force | Out-Null
@@ -138,7 +94,7 @@ jobs:
             build/libs/vanilla-all-*.jar
 
   release:
-    needs: [build-macos, build-windows]
+    needs: [build-windows]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
@@ -150,7 +106,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            *.dmg
             *.zip
             *.exe
             *.jar
