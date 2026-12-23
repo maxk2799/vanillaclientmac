@@ -42,13 +42,14 @@ jobs:
           echo "jarname=vanilla-all-$VER.jar" >> "$GITHUB_OUTPUT"
           echo "[vanilla] building version=$VER"
 
-      - name: Build fat jar (gradle)
-        shell: bash
-        run: |
-          ./gradlew --stop 2>/dev/null || true
-          sleep 2
-          ./gradlew fatJar --no-daemon -PreleaseVersion=${{ steps.ver.outputs.version }}
-          ls build/libs/
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build fat jar
+        run: ./gradlew fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
+
+      - name: Verify jar
+        run: ls -la build/libs/vanilla-all-*.jar
 
       - name: Setup MSVC (windows only)
         if: matrix.os == 'windows-latest'
