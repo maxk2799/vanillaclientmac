@@ -5,7 +5,8 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import com.vanilla.Vanilla;
 import com.vanilla.gui.ClickGUI;
 import com.vanilla.loader.Log;
-import org.lwjgl.glfw.GLFW;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.util.InputUtil;
 
 public class VanillaFabricClient implements ClientModInitializer {
     
@@ -18,23 +19,22 @@ public class VanillaFabricClient implements ClientModInitializer {
         // Initialize GUI
         Vanilla.GUI.initialise();
         
+        // Create InputUtil.Key for Right Shift
+        InputUtil.Key rightShiftKey = InputUtil.fromKeyCode(344, "SHIFT");
+        
         // Tick event
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            long window = client.getWindow().getHandle();
+            // Use Minecraft's InputUtil to check key state
+            boolean pressed = rightShiftKey.isPressed();
             
-            // Try different key codes for Right Shift
-            int rightShift1 = GLFW.glfwGetKey(window, 344); // GLFW_KEY_RIGHT_SHIFT
-            int rightShift2 = GLFW.glfwGetKey(window, 42);  // Alternative code
+            Log.info("Right Shift pressed: " + pressed + ", last: " + lastRightShift);
             
-            Log.info("Right Shift (344): " + rightShift1 + ", Alt (42): " + rightShift2);
-            
-            boolean pressed = (rightShift1 == GLFW.GLFW_PRESS || rightShift2 == GLFW.GLFW_PRESS) && !lastRightShift;
-            if (pressed) {
-                Log.info("RIGHT SHIFT DETECTED! Toggling GUI");
+            if (pressed && !lastRightShift) {
+                Log.info("RIGHT SHIFT WAS PRESSED! Toggling GUI");
                 Vanilla.GUI.toggle();
                 Log.info("GUI toggled: " + (Vanilla.GUI.isOpen ? "OPEN" : "CLOSED"));
             }
-            lastRightShift = (rightShift1 == GLFW.GLFW_PRESS || rightShift2 == GLFW.GLFW_PRESS);
+            lastRightShift = pressed;
             
             // Update modules
             Vanilla.onClientTick();
