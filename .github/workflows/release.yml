@@ -37,7 +37,7 @@ jobs:
           echo "version=$VER" >> $env:GITHUB_OUTPUT
 
       - name: Build jar
-        run: ./gradlew.bat fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
+        run: ./gradlew.bat fatJar "-PreleaseVersion=${{ steps.ver.outputs.version }}"
 
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
