@@ -46,3 +46,21 @@ jar {
         rename { "${it}_${project.base.archivesName.get()}" }
     }
 }
+
+tasks.register('fatJar', Jar) {
+    group = 'build'
+    archiveBaseName = 'vanilla-all'
+    manifest {
+        attributes(
+            'Main-Class': 'com.vanilla.loader.Loader',
+            'Premain-Class': 'com.vanilla.agent.VanillaAgent',
+            'Agent-Class': 'com.vanilla.agent.VanillaAgent',
+            'Can-Redefine-Classes': 'true',
+            'Can-Retransform-Classes': 'true'
+        )
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from sourceSets.main.output
+    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
+    exclude 'META-INF/*.RSA', 'META-INF/*.SF', 'META-INF/*.DSA', 'module-info.class'
+}

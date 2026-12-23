@@ -185,9 +185,9 @@ public final class Transformer implements ClassFileTransformer {
             // Try different signature patterns
             // Pattern 1: (JIIII)V - old signature
             if (m.desc.equals("(JIIII)V")) {
-                System.out.println("[vanilla][asm] using old signature (JIIII)V");
-                pre.add(new VarInsnNode(Opcodes.ILOAD, 3)); // key
-                pre.add(new VarInsnNode(Opcodes.ILOAD, 5)); // action
+                System.out.println("[vanilla][asm] using GLFW signature (JIIII)V");
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 2)); // key (slot 2 after long window)
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 4)); // action (slot 4)
             }
             // Pattern 2: (JI L...;)V - new signature with event object
             else if (m.desc.matches("\\(JI[L][^;]+;\\)V")) {
@@ -200,10 +200,8 @@ public final class Transformer implements ClassFileTransformer {
             // Pattern 3: Try to find key and action parameters dynamically
             else if (m.desc.startsWith("(J") && m.desc.contains("I")) {
                 System.out.println("[vanilla][asm] using fallback signature: " + m.desc);
-                // Assume action is at index 3 (after window long)
-                pre.add(new InsnNode(Opcodes.BIPUSH));
-                pre.add(new IntInsnNode(Opcodes.BIPUSH, 344)); // Right Shift keycode
-                pre.add(new VarInsnNode(Opcodes.ILOAD, 3)); // action
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 2)); // key
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 4)); // action
             }
             else {
                 System.out.println("[vanilla][asm] skipping unknown signature: " + m.desc);
