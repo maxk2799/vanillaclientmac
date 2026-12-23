@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class Updater {
 
     public static final String REPO    = "maxk2799/vanillaclientmac";
-    public static final String VERSION = System.getProperty("vanilla.version", "1.0.1");
+    public static final String VERSION = System.getProperty("vanilla.version", "1.21.11");
     private static final String API    = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String PAGE   = "https://github.com/" + REPO + "/releases/latest";
 
