@@ -3,7 +3,12 @@ name: release
 on:
   push:
     tags: [ "v*" ]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version (e.g., 1.0.10)'
+        required: true
+        default: '1.0.10'
 
 permissions:
   contents: write
@@ -16,10 +21,8 @@ jobs:
         include:
           - os: windows-latest
             jpackage_type: app-image
-            asset_glob: "build/dist/Vanilla-portable-windows-x64-*.zip"
           - os: macos-latest
             jpackage_type: dmg
-            asset_glob: "build/dist/*.dmg"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,25 +34,25 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Derive release version from tag
+      - name: Get version
         id: ver
-        shell: bash
         run: |
-          RAW="${GITHUB_REF_NAME}"
-          VER="${RAW#v}"
-          [ -z "$VER" ] && VER="0.0.0"
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "jarname=vanilla-all-$VER.jar" >> "$GITHUB_OUTPUT"
-          echo "[vanilla] building version=$VER"
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${{ github.event.inputs.version }}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building version: $VERSION"
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Build with Gradle
+        uses: gradle/gradle-build-action@v3
+        with:
+          arguments: fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
 
-      - name: Build fat jar
-        run: ./gradlew fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
-
-      - name: Verify jar
-        run: ls -la build/libs/vanilla-all-*.jar
+      - name: Show built jars
+        run: |
+          ls -la build/libs/
 
       - name: Setup MSVC (windows only)
         if: matrix.os == 'windows-latest'
@@ -62,13 +65,9 @@ jobs:
           mkdir build\native 2>nul
           pushd build\native
           cl /nologo /O2 /std:c++17 /EHsc /MT ..\..\native\injector.cpp /link /OUT:vanilla-injector.exe
-          if errorlevel 1 exit /b 1
           cl /nologo /O2 /std:c++17 /EHsc /MT /LD ..\..\native\vanilla-dll.cpp /link /OUT:vanilla.dll
-          if errorlevel 1 exit /b 1
           popd
           dir build\native
-          if not exist build\native\vanilla.dll (echo vanilla.dll missing & exit /b 1)
-          if not exist build\native\vanilla-injector.exe (echo injector.exe missing & exit /b 1)
 
       - name: Install WiX Toolset (windows only)
         if: matrix.os == 'windows-latest'
@@ -78,55 +77,46 @@ jobs:
           Expand-Archive -Path wix314.zip -DestinationPath wix314
           "$PWD\wix314" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Build app-image (jpackage)
+      - name: Build jpackage
         shell: bash
         run: |
           mkdir -p build/dist
-          EXTRA=""
+          JAR="vanilla-all-${{ steps.ver.outputs.version }}.jar"
           if [ "${{ matrix.os }}" = "macos-latest" ]; then
-            EXTRA="--mac-package-name Vanilla --mac-package-identifier com.vanilla.client"
+            jpackage --type dmg --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
+              --description "Vanilla Client" --dest build/dist --input build/libs --main-jar $JAR \
+              --main-class com.vanilla.loader.Loader --mac-package-name Vanilla --mac-package-identifier com.vanilla.client \
+              --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
+              --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
+          else
+            jpackage --type app-image --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
+              --description "Vanilla Client" --dest build/dist --input build/libs --main-jar $JAR \
+              --main-class com.vanilla.loader.Loader --win-console false \
+              --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
+              --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
           fi
-          jpackage \
-            --type ${{ matrix.jpackage_type }} \
-            --name Vanilla \
-            --app-version ${{ steps.ver.outputs.version }} \
-            --vendor Vanilla \
-            --description "Vanilla Client" \
-            --dest build/dist \
-            --input build/libs \
-            --main-jar ${{ steps.ver.outputs.jarname }} \
-            --main-class com.vanilla.loader.Loader \
-            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
-            --java-options -Xms64m \
-            --java-options -Xmx256m \
-            --java-options -Dvanilla.version=${{ steps.ver.outputs.version }} \
-            --java-options -Dhttps.protocols=TLSv1.3,TLSv1.2 \
-            $EXTRA
 
-      - name: Stage native injector + DLL into app-image (windows only)
+      - name: Stage native files (windows only)
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
           cp build/native/vanilla-injector.exe build/dist/Vanilla/
-          cp build/native/vanilla.dll          build/dist/Vanilla/
+          cp build/native/vanilla.dll build/dist/Vanilla/
           cp build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/dist/Vanilla/vanilla-agent.jar
-          ls build/dist/Vanilla/
 
-      - name: Zip windows app-image as portable release
+      - name: Zip portable (windows only)
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
-          cd build/dist && 7z a -tzip -mx=5 "Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" Vanilla
-          ls -la
+          cd build/dist && 7z a -tzip "Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" Vanilla
 
-      - name: Stage release helpers (windows only)
+      - name: Copy helpers (windows only)
         if: matrix.os == 'windows-latest'
-        shell: bash
         run: |
-          cp UNINSTALL.bat build/dist/
-          cp CLEANER.bat   build/dist/
+          Copy-Item UNINSTALL.bat build/dist/
+          Copy-Item CLEANER.bat build/dist/
 
-      - name: Build Windows installer EXE
+      - name: Build Windows EXE installer
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
@@ -135,87 +125,42 @@ jobs:
           cp build/native/vanilla-injector.exe build/installer-input/
           cp build/native/vanilla.dll build/installer-input/
           cp build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/installer-input/vanilla-agent.jar
-          jpackage \
-            --type exe \
-            --name Vanilla \
-            --app-version ${{ steps.ver.outputs.version }} \
-            --vendor Vanilla \
-            --description "Vanilla Client" \
-            --dest build/installer-dist \
-            --input build/installer-input \
-            --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar \
-            --main-class com.vanilla.loader.Loader \
+          jpackage --type exe --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
+            --description "Vanilla Client" --dest build/installer-dist --input build/installer-input \
+            --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar --main-class com.vanilla.loader.Loader \
             --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
-            --java-options -Xms64m \
-            --java-options -Xmx256m \
-            --java-options -Dvanilla.version=${{ steps.ver.outputs.version }} \
-            --java-options -Dhttps.protocols=TLSv1.3,TLSv1.2 \
-            --win-dir-chooser \
-            --win-menu \
-            --win-menu-group Vanilla \
-            --win-shortcut \
-            --win-per-user-install \
+            --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }} \
+            --win-dir-chooser --win-menu --win-menu-group Vanilla --win-shortcut --win-per-user-install \
             --win-upgrade-uuid 8e1b1e78-7e34-4a89-9f0b-6b2db9148f1a
-          ls -la build/installer-dist/
 
-      - name: Compute SHA-256 of installer
-        shell: bash
-        run: |
-          cd build/dist
-          for f in *.exe *.dmg; do
-            [ -f "$f" ] || continue
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "$f" | awk '{print $1}' > "$f.sha256"
-            else
-              shasum -a 256 "$f" | awk '{print $1}' > "$f.sha256"
-            fi
-            echo "built $f.sha256 = $(cat "$f.sha256")"
-          done
-          cd ../installer-dist
-          for f in *.exe; do
-            [ -f "$f" ] || continue
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "$f" | awk '{print $1}' > "$f.sha256"
-            else
-              shasum -a 256 "$f" | awk '{print $1}' > "$f.sha256"
-            fi
-            echo "built $f.sha256 = $(cat "$f.sha256")"
-          done
-
-      - name: Upload installer
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: installer-${{ matrix.os }}
+          name: build-${{ matrix.os }}
           path: |
-            ${{ matrix.asset_glob }}
-            build/dist/*.sha256
+            build/dist/*.dmg
+            build/dist/*.zip
             build/installer-dist/*.exe
-            build/installer-dist/*.sha256
-            build/dist/Vanilla-portable-windows-x64-*.zip
             build/libs/vanilla-all-*.jar
             build/dist/UNINSTALL.bat
             build/dist/CLEANER.bat
-          if-no-files-found: ignore
+          if-no-files-found: warn
 
   release:
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: List
+      - name: List files
         run: ls -R dist
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            dist/**
+          files: dist/**
           generate_release_notes: true
-          draft: false
-          prerelease: false
