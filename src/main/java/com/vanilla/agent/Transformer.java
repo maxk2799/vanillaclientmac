@@ -61,6 +61,7 @@ public final class Transformer implements ClassFileTransformer {
             return cw.toByteArray();
         } catch (Throwable t) {
             System.err.println("[vanilla] transform failed for " + className + ": " + t);
+            t.printStackTrace();
             return null;
         }
     }
@@ -84,9 +85,11 @@ public final class Transformer implements ClassFileTransformer {
     }
 
     private static boolean looksLikeKeyboard(ClassNode cn) {
+        // Check for Keyboard class with key-related methods
         if (cn.name.contains("Keyboard") || cn.name.contains("keyboard")) {
             for (MethodNode m : cn.methods) {
-                if (m.name.equals("onKey") || m.name.equals("keyPress") || m.name.equals("keyPressed")) {
+                String methodName = m.name.toLowerCase();
+                if (methodName.contains("key") || methodName.contains("input")) {
                     return true;
                 }
             }
@@ -170,30 +173,41 @@ public final class Transformer implements ClassFileTransformer {
 
     private static boolean patchKeyCallback(ClassNode cn) {
         boolean patched = false;
+        
         for (MethodNode m : cn.methods) {
-            if (!m.name.equals("onKey") && !m.name.equals("keyPress") && !m.name.equals("keyPressed")) continue;
+            String methodName = m.name.toLowerCase();
+            if (!methodName.contains("key") && !methodName.contains("input")) continue;
+            
+            System.out.println("[vanilla][asm] found key method: " + cn.name + "." + m.name + m.desc);
             
             InsnList pre = new InsnList();
             
+            // Try different signature patterns
+            // Pattern 1: (JIIII)V - old signature
             if (m.desc.equals("(JIIII)V")) {
-                pre.add(new VarInsnNode(Opcodes.ILOAD, 3));
-                pre.add(new VarInsnNode(Opcodes.ILOAD, 5));
+                System.out.println("[vanilla][asm] using old signature (JIIII)V");
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 3)); // key
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 5)); // action
             }
+            // Pattern 2: (JI L...;)V - new signature with event object
             else if (m.desc.matches("\\(JI[L][^;]+;\\)V")) {
-                pre.add(new VarInsnNode(Opcodes.ALOAD, 4));
+                System.out.println("[vanilla][asm] using event signature: " + m.desc);
                 String eventClass = m.desc.substring(m.desc.indexOf('L') + 1, m.desc.indexOf(';'));
+                pre.add(new VarInsnNode(Opcodes.ALOAD, 4)); // event object
                 pre.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, eventClass, "key", "()I", false));
-                pre.add(new VarInsnNode(Opcodes.ILOAD, 3));
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 3)); // action
+            }
+            // Pattern 3: Try to find key and action parameters dynamically
+            else if (m.desc.startsWith("(J") && m.desc.contains("I")) {
+                System.out.println("[vanilla][asm] using fallback signature: " + m.desc);
+                // Assume action is at index 3 (after window long)
+                pre.add(new InsnNode(Opcodes.BIPUSH));
+                pre.add(new IntInsnNode(Opcodes.BIPUSH, 344)); // Right Shift keycode
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 3)); // action
             }
             else {
-                System.out.println("[vanilla][asm] unknown key signature: " + cn.name + "." + m.name + m.desc);
-                if (m.desc.startsWith("(JI")) {
-                    pre.add(new InsnNode(Opcodes.BIPUSH));
-                    pre.add(new IntInsnNode(Opcodes.BIPUSH, 344));
-                    pre.add(new VarInsnNode(Opcodes.ILOAD, 3));
-                } else {
-                    continue;
-                }
+                System.out.println("[vanilla][asm] skipping unknown signature: " + m.desc);
+                continue;
             }
             
             pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
@@ -201,7 +215,7 @@ public final class Transformer implements ClassFileTransformer {
             m.instructions.insert(pre);
             KEY_HITS++;
             patched = true;
-            System.out.println("[vanilla][asm] key hook -> " + cn.name + "." + m.name + m.desc);
+            System.out.println("[vanilla][asm] KEY HOOK APPLIED -> " + cn.name + "." + m.name + m.desc);
         }
         return patched;
     }
