@@ -66,22 +66,24 @@ jobs:
 
       - name: Get version
         id: ver
+        shell: pwsh
         run: |
-          $VER = if ("${{ github.event_name }}" -eq "push") {
-            $v = "${{ github.ref_name }}"
-            if ($v.StartsWith("v")) { $v.Substring(1) } else { $v }
-          } else {
-            "${{ github.event.inputs.version }}"
+          $VER = "${{ github.event_name == 'push' && github.ref_name || github.event.inputs.version }}"
+          if ($VER.StartsWith("v")) {
+            $VER = $VER.Substring(1)
           }
-          echo "version=$VER" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          echo "version=$VER" >> $env:GITHUB_OUTPUT
 
       - name: Build jar
-        run: .\gradlew.bat fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
+        shell: pwsh
+        run: |
+          .\gradlew.bat fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
 
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Build native
+        shell: pwsh
         run: |
           New-Item -ItemType Directory -Path build\native -Force | Out-Null
           $files = @('injector.cpp', 'vanilla-dll.cpp')
@@ -92,14 +94,16 @@ jobs:
           }
 
       - name: Install WiX
+        shell: pwsh
         run: |
           Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile wix314.zip
           Expand-Archive -Path wix314.zip -DestinationPath wix314
           "$PWD\wix314" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Build portable
+        shell: pwsh
         run: |
-          $v = ${{ steps.ver.outputs.version }}
+          $v = "${{ steps.ver.outputs.version }}"
           jpackage --type app-image --name Vanilla --app-version $v --vendor Vanilla `
             --description "Vanilla Client" --dest build/dist --input build/libs `
             --main-jar vanilla-all-$v.jar --main-class com.vanilla.loader.Loader `
@@ -110,8 +114,9 @@ jobs:
           Compress-Archive -Path build/dist/Vanilla -DestinationPath "build/dist/Vanilla-portable-windows-x64-$v.zip" -Force
 
       - name: Build EXE
+        shell: pwsh
         run: |
-          $v = ${{ steps.ver.outputs.version }}
+          $v = "${{ steps.ver.outputs.version }}"
           New-Item -ItemType Directory -Path build/installer-input -Force | Out-Null
           Copy-Item build/libs/vanilla-all-$v.jar build/installer-input/
           Copy-Item build/native/vanilla-injector.exe build/installer-input/
