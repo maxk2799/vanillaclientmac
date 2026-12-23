@@ -4,9 +4,7 @@ plugins {
 }
 
 group = 'com.vanilla'
-// -PreleaseVersion=X on the gradle command line overrides this default
-// (used by the release workflow so the built jar name matches the git tag).
-version = project.hasProperty('releaseVersion') ? project.property('releaseVersion') : '1.0.0'
+version = project.hasProperty('releaseVersion') ? project.property('releaseVersion') : '1.21.11'
 
 java {
     sourceCompatibility = JavaVersion.VERSION_21
@@ -18,14 +16,11 @@ repositories {
 }
 
 dependencies {
-    // Minecraft 26.4 ships Java 25 class files (major version 69).
-    // ASM 9.7 rejects those with "Unsupported class file major version 69".
     implementation 'org.ow2.asm:asm:9.11.1'
     implementation 'org.ow2.asm:asm-tree:9.11.1'
     implementation 'org.ow2.asm:asm-commons:9.11.1'
     implementation 'org.ow2.asm:asm-util:9.11.1'
-
-    // Minecraft provides these at runtime — we just need the symbols to compile.
+    
     compileOnly 'io.netty:netty-all:4.1.100.Final'
 }
 
@@ -36,20 +31,16 @@ application {
 jar {
     manifest {
         attributes(
-            'Main-Class'            : 'com.vanilla.loader.Loader',
-            'Premain-Class'         : 'com.vanilla.agent.VanillaAgent',
-            'Agent-Class'           : 'com.vanilla.agent.VanillaAgent',
-            'Launcher-Agent-Class'  : 'com.vanilla.agent.VanillaAgent',
-            'Can-Redefine-Classes'  : 'true',
-            'Can-Retransform-Classes': 'true',
-            'Boot-Class-Path'       : 'vanilla.jar'
+            'Main-Class': 'com.vanilla.loader.Loader',
+            'Premain-Class': 'com.vanilla.agent.VanillaAgent',
+            'Agent-Class': 'com.vanilla.agent.VanillaAgent',
+            'Can-Redefine-Classes': 'true',
+            'Can-Retransform-Classes': 'true'
         )
     }
-
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     archiveBaseName = 'vanilla'
-    archiveClassifier = ''
-
+    
     from {
         configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
     }
@@ -58,16 +49,13 @@ jar {
 
 tasks.register('fatJar', Jar) {
     group = 'build'
-    description = 'Builds the self-contained injectable jar.'
-    dependsOn jar
     archiveBaseName = 'vanilla-all'
     manifest {
         attributes(
-            'Main-Class'             : 'com.vanilla.loader.Loader',
-            'Premain-Class'          : 'com.vanilla.agent.VanillaAgent',
-            'Agent-Class'            : 'com.vanilla.agent.VanillaAgent',
-            'Launcher-Agent-Class'   : 'com.vanilla.agent.VanillaAgent',
-            'Can-Redefine-Classes'   : 'true',
+            'Main-Class': 'com.vanilla.loader.Loader',
+            'Premain-Class': 'com.vanilla.agent.VanillaAgent',
+            'Agent-Class': 'com.vanilla.agent.VanillaAgent',
+            'Can-Redefine-Classes': 'true',
             'Can-Retransform-Classes': 'true'
         )
     }
@@ -77,107 +65,12 @@ tasks.register('fatJar', Jar) {
     exclude 'META-INF/*.RSA', 'META-INF/*.SF', 'META-INF/*.DSA', 'module-info.class'
 }
 
-// ---- windows installer ----
-// jpackage ships with JDK 17+; we use the JDK 21 one. Produces either an
-// app-image folder we wrap manually (always works) or a full MSI/EXE installer
-// when WiX 3 is on PATH (preferred for a proper Add/Remove Programs entry).
-tasks.register('appImage', Exec) {
-    group = 'distribution'
-    description = 'Builds a portable app-image (no WiX required).'
-    dependsOn fatJar
-
-    doFirst {
-        delete fileTree(dir: "$buildDir/dist", include: '**/*')
-        mkdir "$buildDir/dist"
+tasks.register('simpleJar', Jar) {
+    group = 'build'
+    description = 'Simple JAR with just cheats (no injection)'
+    archiveBaseName = 'vanilla-simple'
+    manifest {
+        attributes('Main-Class': 'com.vanilla.SimpleLauncher')
     }
-
-    def jarName = "vanilla-all-${project.version}.jar"
-    commandLine 'jpackage',
-            '--type', 'app-image',
-            '--name', 'Vanilla',
-            '--app-version', project.version,
-            '--vendor', 'Vanilla',
-            '--description', 'Vanilla Client',
-            '--dest', "$buildDir/dist",
-            '--input', "$buildDir/libs",
-            '--main-jar', jarName,
-            '--main-class', 'com.vanilla.loader.Loader',
-            '--java-options', '-Xms64m',
-            '--java-options', '-Xmx256m',
-            '--win-console', 'false' // headless tray daemon
-}
-
-tasks.register('installer', Exec) {
-    group = 'distribution'
-    description = 'Builds the native installer for the host OS. Windows → EXE (WiX v3 needed). macOS → DMG.'
-    dependsOn fatJar
-
-    doFirst {
-        delete fileTree(dir: "$buildDir/dist", include: '**/*')
-        mkdir "$buildDir/dist"
-    }
-
-    def jarName = "vanilla-all-${project.version}.jar"
-    def os = System.getProperty('os.name').toLowerCase()
-
-    def common = [
-            'jpackage',
-            '--name', 'Vanilla',
-            '--app-version', project.version,
-            '--vendor', 'Vanilla',
-            '--description', 'Vanilla Client',
-            '--dest', "$buildDir/dist",
-            '--input', "$buildDir/libs",
-            '--main-jar', jarName,
-            '--main-class', 'com.vanilla.loader.Loader',
-            '--java-options', '-Xms64m',
-            '--java-options', '-Xmx256m'
-    ]
-
-    if (os.contains('win')) {
-        commandLine common + [
-                '--type', 'exe',
-                '--win-dir-chooser',
-                '--win-menu',
-                '--win-menu-group', 'Vanilla',
-                '--win-shortcut',
-                '--win-per-user-install'
-        ]
-    } else if (os.contains('mac')) {
-        commandLine common + [
-                '--type', 'dmg',
-                '--mac-package-name', 'Vanilla',
-                '--mac-package-identifier', 'com.vanilla.client'
-        ]
-    } else {
-        // linux fallback
-        commandLine common + [ '--type', 'deb' ]
-    }
-}
-
-tasks.register('pkg', Exec) {
-    group = 'distribution'
-    description = 'macOS .pkg (installer with scripts) — useful for LaunchAgent install.'
-    dependsOn fatJar
-
-    doFirst {
-        delete fileTree(dir: "$buildDir/dist", include: '**/*')
-        mkdir "$buildDir/dist"
-    }
-
-    def jarName = "vanilla-all-${project.version}.jar"
-    commandLine 'jpackage',
-            '--type', 'pkg',
-            '--name', 'Vanilla',
-            '--app-version', project.version,
-            '--vendor', 'Vanilla',
-            '--description', 'Vanilla Client',
-            '--dest', "$buildDir/dist",
-            '--input', "$buildDir/libs",
-            '--main-jar', jarName,
-            '--main-class', 'com.vanilla.loader.Loader',
-            '--java-options', '-Xms64m',
-            '--java-options', '-Xmx256m',
-            '--mac-package-name', 'Vanilla',
-            '--mac-package-identifier', 'com.vanilla.client'
+    from sourceSets.main.output
 }
