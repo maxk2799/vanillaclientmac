@@ -14,7 +14,7 @@ import com.vanilla.module.ModuleManager;
 public final class Vanilla {
 
     public static final String NAME    = "Vanilla";
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.0.1";
     public static final String TARGET_MC = "26.4 (Deep Freeze)";
 
     public static final EventBus      EVENTS    = new EventBus();
