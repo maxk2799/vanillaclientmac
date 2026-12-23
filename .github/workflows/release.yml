@@ -28,6 +28,7 @@ jobs:
 
       - name: Get version
         id: ver
+        shell: pwsh
         run: |
           $VER = "${{ github.event_name == 'push' && github.ref_name || github.event.inputs.version }}"
           if ($VER.StartsWith("v")) {
@@ -42,6 +43,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Build native
+        shell: pwsh
         run: |
           New-Item -ItemType Directory -Path build\native -Force | Out-Null
           $files = @('injector.cpp', 'vanilla-dll.cpp')
@@ -52,12 +54,14 @@ jobs:
           }
 
       - name: Install WiX
+        shell: pwsh
         run: |
           Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile wix314.zip
           Expand-Archive -Path wix314.zip -DestinationPath wix314
           "$PWD\wix314" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Build portable
+        shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           jpackage --type app-image --name Vanilla --app-version $v --vendor Vanilla `
@@ -70,6 +74,7 @@ jobs:
           Compress-Archive -Path build/dist/Vanilla -DestinationPath "build/dist/Vanilla-portable-windows-x64-$v.zip" -Force
 
       - name: Build EXE
+        shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           New-Item -ItemType Directory -Path build/installer-input -Force | Out-Null
