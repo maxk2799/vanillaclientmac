@@ -34,7 +34,6 @@ jobs:
         id: ver
         shell: bash
         run: |
-          # ref_name is e.g. "v1.0.9" on tag push, or branch name otherwise.
           RAW="${GITHUB_REF_NAME}"
           VER="${RAW#v}"
           [ -z "$VER" ] && VER="0.0.0"
@@ -45,9 +44,8 @@ jobs:
       - name: Build fat jar (gradle)
         shell: bash
         run: |
-          gradle wrapper --gradle-version 8.10
+          chmod +x gradlew
           ./gradlew fatJar --no-daemon -PreleaseVersion=${{ steps.ver.outputs.version }}
-          # gradle emits vanilla-all-<version>.jar; make sure it exists
           ls build/libs/
 
       - name: Setup MSVC (windows only)
@@ -108,7 +106,6 @@ jobs:
         run: |
           cp build/native/vanilla-injector.exe build/dist/Vanilla/
           cp build/native/vanilla.dll          build/dist/Vanilla/
-          # also copy the agent jar so the DLL can read it from install root
           cp build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/dist/Vanilla/vanilla-agent.jar
           ls build/dist/Vanilla/
 
@@ -156,17 +153,23 @@ jobs:
             --win-shortcut \
             --win-per-user-install \
             --win-upgrade-uuid 8e1b1e78-7e34-4a89-9f0b-6b2db9148f1a
-          cd build/installer-dist
-          sha256sum *.exe | awk '{print $1}' > Vanilla-${VERSION}.exe.sha256
-          ls -la
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
+          ls -la build/installer-dist/
 
       - name: Compute SHA-256 of installer
         shell: bash
         run: |
           cd build/dist
           for f in *.exe *.dmg; do
+            [ -f "$f" ] || continue
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$f" | awk '{print $1}' > "$f.sha256"
+            else
+              shasum -a 256 "$f" | awk '{print $1}' > "$f.sha256"
+            fi
+            echo "built $f.sha256 = $(cat "$f.sha256")"
+          done
+          cd ../installer-dist
+          for f in *.exe; do
             [ -f "$f" ] || continue
             if command -v sha256sum >/dev/null 2>&1; then
               sha256sum "$f" | awk '{print $1}' > "$f.sha256"
