@@ -29,6 +29,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
 
       - name: Derive release version from tag
         id: ver
@@ -44,7 +45,6 @@ jobs:
       - name: Build fat jar (gradle)
         shell: bash
         run: |
-          chmod +x gradlew
           ./gradlew fatJar --no-daemon -PreleaseVersion=${{ steps.ver.outputs.version }}
           ls build/libs/
 
