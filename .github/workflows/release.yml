@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version (e.g., 1.0.10)'
+        description: 'Version'
         required: true
         default: '1.0.10'
 
@@ -32,7 +32,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
 
       - name: Get version
         id: ver
@@ -43,22 +42,18 @@ jobs:
             VERSION="${{ github.event.inputs.version }}"
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Building version: $VERSION"
 
-      - name: Build with Gradle
-        uses: gradle/gradle-build-action@v3
-        with:
-          arguments: fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
-
-      - name: Show built jars
+      - name: Build jar
         run: |
-          ls -la build/libs/
+          chmod +x gradlew
+          ./gradlew fatJar -PreleaseVersion=${{ steps.ver.outputs.version }}
+          ls build/libs/
 
-      - name: Setup MSVC (windows only)
+      - name: Setup MSVC
         if: matrix.os == 'windows-latest'
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Build native injector + DLL (windows only)
+      - name: Build native (windows)
         if: matrix.os == 'windows-latest'
         shell: cmd
         run: |
@@ -67,9 +62,8 @@ jobs:
           cl /nologo /O2 /std:c++17 /EHsc /MT ..\..\native\injector.cpp /link /OUT:vanilla-injector.exe
           cl /nologo /O2 /std:c++17 /EHsc /MT /LD ..\..\native\vanilla-dll.cpp /link /OUT:vanilla.dll
           popd
-          dir build\native
 
-      - name: Install WiX Toolset (windows only)
+      - name: Install WiX
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
@@ -78,53 +72,36 @@ jobs:
           "$PWD\wix314" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Build jpackage
-        shell: bash
         run: |
           mkdir -p build/dist
           JAR="vanilla-all-${{ steps.ver.outputs.version }}.jar"
+          jpackage --type ${{ matrix.jpackage_type }} --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
+            --description "Vanilla Client" --dest build/dist --input build/libs --main-jar $JAR \
+            --main-class com.vanilla.loader.Loader \
+            --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
+            --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
           if [ "${{ matrix.os }}" = "macos-latest" ]; then
-            jpackage --type dmg --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
-              --description "Vanilla Client" --dest build/dist --input build/libs --main-jar $JAR \
-              --main-class com.vanilla.loader.Loader --mac-package-name Vanilla --mac-package-identifier com.vanilla.client \
-              --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
-              --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
-          else
-            jpackage --type app-image --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
-              --description "Vanilla Client" --dest build/dist --input build/libs --main-jar $JAR \
-              --main-class com.vanilla.loader.Loader --win-console false \
-              --add-modules java.base,java.desktop,java.management,java.net.http,java.naming,jdk.attach,jdk.management,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki \
-              --java-options -Xms64m --java-options -Xmx256m --java-options -Dvanilla.version=${{ steps.ver.outputs.version }}
+            echo "--mac-package-name Vanilla --mac-package-identifier com.vanilla.client"
           fi
 
-      - name: Stage native files (windows only)
+      - name: Stage native (windows)
         if: matrix.os == 'windows-latest'
-        shell: bash
         run: |
           cp build/native/vanilla-injector.exe build/dist/Vanilla/
           cp build/native/vanilla.dll build/dist/Vanilla/
           cp build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/dist/Vanilla/vanilla-agent.jar
 
-      - name: Zip portable (windows only)
+      - name: Zip portable (windows)
         if: matrix.os == 'windows-latest'
-        shell: bash
-        run: |
-          cd build/dist && 7z a -tzip "Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" Vanilla
+        run: cd build/dist && 7z a -tzip "Vanilla-portable-windows-x64-${{ steps.ver.outputs.version }}.zip" Vanilla
 
-      - name: Copy helpers (windows only)
+      - name: Build EXE (windows)
         if: matrix.os == 'windows-latest'
-        run: |
-          Copy-Item UNINSTALL.bat build/dist/
-          Copy-Item CLEANER.bat build/dist/
-
-      - name: Build Windows EXE installer
-        if: matrix.os == 'windows-latest'
-        shell: bash
         run: |
           mkdir -p build/installer-input build/installer-dist
           cp build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/installer-input/
           cp build/native/vanilla-injector.exe build/installer-input/
           cp build/native/vanilla.dll build/installer-input/
-          cp build/libs/vanilla-all-${{ steps.ver.outputs.version }}.jar build/installer-input/vanilla-agent.jar
           jpackage --type exe --name Vanilla --app-version ${{ steps.ver.outputs.version }} --vendor Vanilla \
             --description "Vanilla Client" --dest build/installer-dist --input build/installer-input \
             --main-jar vanilla-all-${{ steps.ver.outputs.version }}.jar --main-class com.vanilla.loader.Loader \
@@ -133,18 +110,16 @@ jobs:
             --win-dir-chooser --win-menu --win-menu-group Vanilla --win-shortcut --win-per-user-install \
             --win-upgrade-uuid 8e1b1e78-7e34-4a89-9f0b-6b2db9148f1a
 
-      - name: Upload artifacts
+      - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: build-${{ matrix.os }}
+          name: ${{ matrix.os }}
           path: |
             build/dist/*.dmg
             build/dist/*.zip
             build/installer-dist/*.exe
             build/libs/vanilla-all-*.jar
-            build/dist/UNINSTALL.bat
-            build/dist/CLEANER.bat
-          if-no-files-found: warn
+          if-no-files-found: error
 
   release:
     needs: build
@@ -153,14 +128,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: dist
           merge-multiple: true
 
-      - name: List files
-        run: ls -R dist
+      - name: List
+        run: ls -la
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/**
+          files: |
+            *.dmg
+            *.zip
+            *.exe
+            *.jar
           generate_release_notes: true
