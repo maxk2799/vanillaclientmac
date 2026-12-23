@@ -1,0 +1,82 @@
+name: release-mac
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version (e.g., 1.0.0)'
+        required: true
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Get version
+        id: ver
+        run: |
+          VER="${{ github.event_name == 'push' && github.ref_name || github.event.inputs.version }}"
+          VER="${VER#v}"
+          echo "version=$VER" >> $GITHUB_OUTPUT
+
+      - name: Build jar
+        run: ./gradlew fatJar -PreleaseVersion="${{ steps.ver.outputs.version }}"
+
+      - name: Build DMG
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          jpackage --type dmg \
+            --name Vanilla \
+            --app-version "$VERSION" \
+            --vendor Vanilla \
+            --description "Vanilla Client for macOS" \
+            --dest build/dist \
+            --input build/libs \
+            --main-jar "vanilla-all-$VERSION.jar" \
+            --main-class com.vanilla.loader.Loader \
+            --java-options "-Xms64m" \
+            --java-options "-Xmx256m" \
+            --mac-package-name Vanilla \
+            --mac-package-identifier com.vanilla.client
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: build/dist/*.dmg
+
+      - name: Upload JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-jar
+          path: build/libs/vanilla-all-*.jar
+
+  release:
+    needs: [build-macos]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-dmg
+          path: ./
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Vanilla-*.dmg
+          generate_release_notes: true
