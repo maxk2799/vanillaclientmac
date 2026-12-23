@@ -21,13 +21,14 @@ public class VanillaFabricClient implements ClientModInitializer {
         // Initialize GUI
         Vanilla.GUI.initialise();
         
-        // Create KeyBinding with 2 params: (translationKey, keyCode)
-        KeyBinding toggleBinding = new KeyBinding("key.vanilla.toggle_gui", GLFW.GLFW_KEY_RIGHT_SHIFT);
-        KeyBinding killBinding = new KeyBinding("key.vanilla.kill", GLFW.GLFW_KEY_END);
+        // Create and register KeyBinding
+        toggleGuiKey = KeyBindingHelper.registerKeyBinding(
+            new KeyBinding("key.vanilla.toggle_gui", GLFW.GLFW_KEY_RIGHT_SHIFT)
+        );
         
-        // Register with category
-        toggleGuiKey = KeyBindingHelper.registerKeyBinding(toggleBinding, "Vanilla");
-        killKey = KeyBindingHelper.registerKeyBinding(killBinding, "Vanilla");
+        killKey = KeyBindingHelper.registerKeyBinding(
+            new KeyBinding("key.vanilla.kill", GLFW.GLFW_KEY_END)
+        );
         
         Log.info("Keybindings registered!");
         
