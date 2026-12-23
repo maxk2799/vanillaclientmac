@@ -2,17 +2,14 @@ package com.vanilla.fabric;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import com.vanilla.Vanilla;
 import com.vanilla.gui.ClickGUI;
 import com.vanilla.loader.Log;
-import net.minecraft.client.option.KeyBinding;
 import org.lwjgl.glfw.GLFW;
 
 public class VanillaFabricClient implements ClientModInitializer {
     
-    private KeyBinding toggleGuiKey;
-    private KeyBinding killKey;
+    private static boolean lastRightShift = false;
     
     @Override
     public void onInitializeClient() {
@@ -21,30 +18,23 @@ public class VanillaFabricClient implements ClientModInitializer {
         // Initialize GUI
         Vanilla.GUI.initialise();
         
-        // Create and register KeyBinding
-        toggleGuiKey = KeyBindingHelper.registerKeyBinding(
-            new KeyBinding("key.vanilla.toggle_gui", GLFW.GLFW_KEY_RIGHT_SHIFT)
-        );
-        
-        killKey = KeyBindingHelper.registerKeyBinding(
-            new KeyBinding("key.vanilla.kill", GLFW.GLFW_KEY_END)
-        );
-        
-        Log.info("Keybindings registered!");
-        
         // Tick event
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            // Check if keys were pressed
-            if (toggleGuiKey.wasPressed()) {
-                Log.info("RIGHT SHIFT WAS PRESSED! Toggling GUI");
+            long window = client.getWindow().getHandle();
+            
+            // Try different key codes for Right Shift
+            int rightShift1 = GLFW.glfwGetKey(window, 344); // GLFW_KEY_RIGHT_SHIFT
+            int rightShift2 = GLFW.glfwGetKey(window, 42);  // Alternative code
+            
+            Log.info("Right Shift (344): " + rightShift1 + ", Alt (42): " + rightShift2);
+            
+            boolean pressed = (rightShift1 == GLFW.GLFW_PRESS || rightShift2 == GLFW.GLFW_PRESS) && !lastRightShift;
+            if (pressed) {
+                Log.info("RIGHT SHIFT DETECTED! Toggling GUI");
                 Vanilla.GUI.toggle();
                 Log.info("GUI toggled: " + (Vanilla.GUI.isOpen ? "OPEN" : "CLOSED"));
             }
-            
-            if (killKey.wasPressed()) {
-                Log.info("END KEY WAS PRESSED! Killing client");
-                Vanilla.die();
-            }
+            lastRightShift = (rightShift1 == GLFW.GLFW_PRESS || rightShift2 == GLFW.GLFW_PRESS);
             
             // Update modules
             Vanilla.onClientTick();
