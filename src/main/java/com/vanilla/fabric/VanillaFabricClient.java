@@ -5,12 +5,11 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import com.vanilla.Vanilla;
 import com.vanilla.gui.ClickGUI;
 import com.vanilla.loader.Log;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.util.InputUtil;
+import org.lwjgl.glfw.GLFW;
 
 public class VanillaFabricClient implements ClientModInitializer {
     
-    private static boolean lastRightShift = false;
+    private static boolean lastShift = false;
     
     @Override
     public void onInitializeClient() {
@@ -21,25 +20,30 @@ public class VanillaFabricClient implements ClientModInitializer {
         
         // Tick event
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            // Check all shift keys using InputUtil
-            boolean leftShift = InputUtil.isKeyPressed(client.getWindow().getHandle(), 42);
-            boolean rightShift = InputUtil.isKeyPressed(client.getWindow().getHandle(), 344);
+            // Poll GLFW events
+            GLFW.glfwPollEvents();
             
-            Log.info("Left Shift (42): " + leftShift + ", Right Shift (344): " + rightShift);
+            long window = client.getWindow().getHandle();
             
-            boolean anyShift = (leftShift || rightShift) && !lastRightShift;
-            if (anyShift) {
-                Log.info("SHIFT WAS PRESSED! Toggling GUI");
+            // Check both shift keys
+            int leftShift = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SHIFT);
+            int rightShift = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT);
+            
+            Log.info("Left: " + leftShift + ", Right: " + rightShift + " (PRESS=" + GLFW.GLFW_PRESS + ")");
+            
+            boolean shiftPressed = (leftShift == GLFW.GLFW_PRESS || rightShift == GLFW.GLFW_PRESS) && !lastShift;
+            if (shiftPressed) {
+                Log.info("SHIFT PRESSED! Toggling GUI");
                 Vanilla.GUI.toggle();
-                Log.info("GUI toggled: " + (Vanilla.GUI.isOpen ? "OPEN" : "CLOSED"));
+                Log.info("GUI: " + (Vanilla.GUI.isOpen ? "OPEN" : "CLOSED"));
             }
-            lastRightShift = (leftShift || rightShift);
+            lastShift = (leftShift == GLFW.GLFW_PRESS || rightShift == GLFW.GLFW_PRESS);
             
             // Update modules
             Vanilla.onClientTick();
         });
         
-        Log.info("Vanilla Client loaded successfully!");
-        Log.info("Press any Shift to open GUI");
+        Log.info("Vanilla Client loaded!");
+        Log.info("Press Shift to open GUI");
     }
 }
