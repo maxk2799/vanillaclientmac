@@ -19,28 +19,27 @@ public class VanillaFabricClient implements ClientModInitializer {
         // Initialize GUI
         Vanilla.GUI.initialise();
         
-        // Create InputUtil.Key for Right Shift
-        InputUtil.Key rightShiftKey = InputUtil.fromKeyCode(344, "SHIFT");
-        
         // Tick event
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            // Use Minecraft's InputUtil to check key state
-            boolean pressed = rightShiftKey.isPressed();
+            // Check all shift keys using InputUtil
+            boolean leftShift = InputUtil.isKeyPressed(client.getWindow().getHandle(), 42);
+            boolean rightShift = InputUtil.isKeyPressed(client.getWindow().getHandle(), 344);
             
-            Log.info("Right Shift pressed: " + pressed + ", last: " + lastRightShift);
+            Log.info("Left Shift (42): " + leftShift + ", Right Shift (344): " + rightShift);
             
-            if (pressed && !lastRightShift) {
-                Log.info("RIGHT SHIFT WAS PRESSED! Toggling GUI");
+            boolean anyShift = (leftShift || rightShift) && !lastRightShift;
+            if (anyShift) {
+                Log.info("SHIFT WAS PRESSED! Toggling GUI");
                 Vanilla.GUI.toggle();
                 Log.info("GUI toggled: " + (Vanilla.GUI.isOpen ? "OPEN" : "CLOSED"));
             }
-            lastRightShift = pressed;
+            lastRightShift = (leftShift || rightShift);
             
             // Update modules
             Vanilla.onClientTick();
         });
         
         Log.info("Vanilla Client loaded successfully!");
-        Log.info("Press Right Shift to open GUI");
+        Log.info("Press any Shift to open GUI");
     }
 }
