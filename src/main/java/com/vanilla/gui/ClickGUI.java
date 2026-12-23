@@ -16,8 +16,7 @@ import java.util.Map;
 /**
  * Dark-themed click GUI. Left sidebar = categories (coloured dots +
  * selection highlight), right pane = scrolling list of module cards.
- * Right Shift toggles visibility (left shift ignored to avoid sneak /
- * chat collisions).
+ * Right Shift toggles visibility (handled by KeyBridge, not AWT).
  */
 public final class ClickGUI {
 
@@ -25,29 +24,36 @@ public final class ClickGUI {
     private JPanel rightPane;
     private final Map<Category, JPanel> pages = new EnumMap<>(Category.class);
     private Category current = Category.COMBAT;
+    private boolean isOpen = false;
 
-    public void initialise() { installHotkey(); }
-    public void render() { /* Swing EDT handles us */ }
-    public void dispose() { if (frame != null) { frame.dispose(); frame = null; } }
-
-    private void installHotkey() {
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e -> {
-            if (e.getID() != java.awt.event.KeyEvent.KEY_PRESSED) return false;
-            if (e.getKeyCode() == java.awt.event.KeyEvent.VK_SHIFT
-                    && e.getKeyLocation() == java.awt.event.KeyEvent.KEY_LOCATION_RIGHT) {
-                toggle();
-            }
-            return false;
-        });
+    public void initialise() {
+        // Hotkey is now handled by KeyBridge via ASM patch
+        // No need for AWT KeyEventDispatcher
+        com.vanilla.loader.Log.info("ClickGUI initialised - Right Shift to toggle");
     }
+    
+    public void render() { /* Swing EDT handles us */ }
+    public void dispose() { if (frame != null) { frame.dispose(); frame = null; isOpen = false; } }
+    
+    public boolean isOpen() { return isOpen; }
 
     public void toggle() {
-        if (frame == null || !frame.isVisible()) open();
-        else frame.setVisible(false);
+        if (frame == null || !frame.isVisible()) {
+            open();
+        } else {
+            frame.setVisible(false);
+            isOpen = false;
+        }
     }
 
     private void open() {
-        if (frame != null) { frame.setVisible(true); return; }
+        if (frame != null) { 
+            frame.setVisible(true);
+            frame.toFront();
+            frame.requestFocus();
+            isOpen = true;
+            return; 
+        }
         SwingUtilities.invokeLater(this::buildFrame);
     }
 
@@ -58,6 +64,12 @@ public final class ClickGUI {
         frame.setLocationRelativeTo(null);
         frame.setAlwaysOnTop(true);
         frame.getContentPane().setBackground(Theme.BG);
+        
+        // Make frame undecorated for a cleaner look
+        frame.setUndecorated(true);
+        
+        // Add close button functionality
+        addCloseButton(frame);
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.BG);
@@ -68,6 +80,31 @@ public final class ClickGUI {
 
         frame.setContentPane(root);
         frame.setVisible(true);
+        isOpen = true;
+        com.vanilla.loader.Log.info("ClickGUI opened");
+    }
+    
+    private void addCloseButton(JFrame frame) {
+        JButton closeButton = new JButton("×");
+        closeButton.setSize(30, 30);
+        closeButton.setLocation(frame.getWidth() - 35, 5);
+        closeButton.setBackground(Theme.BG_PANEL);
+        closeButton.setForeground(Theme.TEXT);
+        closeButton.setBorderPainted(false);
+        closeButton.setFocusPainted(false);
+        closeButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        closeButton.addActionListener(e -> frame.setVisible(false));
+        closeButton.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                closeButton.setBackground(Theme.DANGER);
+            }
+            @Override
+            public void mouseExited(MouseEvent e) {
+                closeButton.setBackground(Theme.BG_PANEL);
+            }
+        });
+        frame.add(closeButton);
     }
 
     // ------- sidebar -------
