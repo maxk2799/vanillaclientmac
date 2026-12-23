@@ -116,12 +116,20 @@ public final class Transformer implements ClassFileTransformer {
     private static boolean looksLikeKeyboard(ClassNode cn) {
         // Mojmap: net.minecraft.client.KeyboardHandler.keyPress(long, int, int, int, int)
         // Yarn:   net.minecraft.client.Keyboard.onKey(long, int, int, int, int)
+        // Minecraft 26.4: net.minecraft.client.KeyboardHandler with keyPress method
         if (cn.name.equals("net/minecraft/client/KeyboardHandler")
          || cn.name.equals("net/minecraft/client/Keyboard")) return true;
+        
+        // Fallback: look for methods with key-related signatures
         for (MethodNode m : cn.methods) {
-            if ((m.name.equals("onKey") || m.name.equals("keyPress"))
-                    && (m.desc.equals("(JIIII)V")
-                        || m.desc.equals("(JIL" + KEY_EVENT + ";)V"))) return true;
+            if ((m.name.equals("onKey") || m.name.equals("keyPress") || m.name.equals("keyReleased") || m.name.equals("keyPressed"))) {
+                // Match old signature (JIIII)V or new signature with KeyEvent
+                if (m.desc.equals("(JIIII)V")
+                        || m.desc.equals("(JIL" + KEY_EVENT + ";)V")
+                        || (m.desc.startsWith("(JI") && m.desc.contains("L") && m.desc.endsWith(")V"))) {
+                    return true;
+                }
+            }
         }
         return false;
     }
@@ -216,26 +224,51 @@ public final class Transformer implements ClassFileTransformer {
         //   this=0, window=1(long,2 slots), action=3, event=4
         // KeyEvent.key() is the GLFW key code (KeyMapping.matches compares it
         // against InputConstants.Key.getValue()).
+        boolean patched = false;
         for (MethodNode m : cn.methods) {
-            if (!m.name.equals("onKey") && !m.name.equals("keyPress")) continue;
+            if (!m.name.equals("onKey") && !m.name.equals("keyPress") && !m.name.equals("keyPressed")) continue;
+            
             InsnList pre = new InsnList();
+            
+            // Handle old signature (JIIII)V
             if (m.desc.equals("(JIIII)V")) {
-                pre.add(new VarInsnNode(Opcodes.ILOAD, 3));
-                pre.add(new VarInsnNode(Opcodes.ILOAD, 5));
-            } else if (m.desc.equals("(JIL" + KEY_EVENT + ";)V")) {
-                pre.add(new VarInsnNode(Opcodes.ALOAD, 4));
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 3)); // key
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 5)); // action
+            }
+            // Handle new signature with KeyEvent (JIL...KeyEvent;)V
+            else if (m.desc.equals("(JIL" + KEY_EVENT + ";)V")) {
+                pre.add(new VarInsnNode(Opcodes.ALOAD, 4)); // event
                 pre.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, KEY_EVENT, "key", "()I", false));
-                pre.add(new VarInsnNode(Opcodes.ILOAD, 3));
-            } else {
+                pre.add(new VarInsnNode(Opcodes.ILOAD, 3)); // action
+            }
+            // Handle alternative signature patterns (JI Lsome/Class;)V
+            else if (m.desc.startsWith("(JI") && m.desc.contains("L") && m.desc.endsWith(")V")) {
+                // Extract the event class name from the descriptor
+                int lIndex = m.desc.indexOf('L');
+                int semiIndex = m.desc.indexOf(';');
+                if (lIndex != -1 && semiIndex != -1 && semiIndex > lIndex) {
+                    String eventClass = m.desc.substring(lIndex + 1, semiIndex);
+                    // Try to extract from KeyEvent - assume event is at index 4
+                    pre.add(new VarInsnNode(Opcodes.ALOAD, 4)); // event object
+                    pre.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, 
+                        eventClass, "key", "()I", false));
+                    pre.add(new VarInsnNode(Opcodes.ILOAD, 3)); // action
+                } else {
+                    continue;
+                }
+            }
+            else {
+                System.err.println("[vanilla][asm] unknown key method signature: " + cn.name + "." + m.name + m.desc);
                 continue;
             }
+            
             pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
                     "com/vanilla/hook/KeyBridge", "onKey", "(II)V", false));
             m.instructions.insert(pre);
             KEY_HITS++;
+            patched = true;
             System.out.println("[vanilla][asm] key hook -> " + cn.name + "." + m.name + m.desc);
-            return true;
         }
-        return false;
+        return patched;
     }
 }

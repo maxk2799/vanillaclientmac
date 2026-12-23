@@ -23,7 +23,24 @@ public final class KeyBridge {
         // Right Shift only — left shift collides with sneak/chat binds.
         // GLFW_KEY_RIGHT_SHIFT = 344
         if (glfwKey == 344) {
-            try { Vanilla.GUI.toggle(); } catch (Throwable ignored) {}
+            try {
+                com.vanilla.loader.Log.info("Right Shift pressed - toggling GUI");
+                Vanilla.GUI.toggle();
+                com.vanilla.loader.Log.info("GUI toggle called, visible: " + Vanilla.GUI.isOpen());
+            } catch (Throwable t) {
+                com.vanilla.loader.Log.error("Failed to toggle GUI", t);
+            }
+            return;
+        }
+
+        // End key to kill - GLFW_KEY_END = 348
+        if (glfwKey == 348) {
+            try {
+                com.vanilla.loader.Log.info("End key pressed - killing client");
+                Vanilla.die();
+            } catch (Throwable t) {
+                com.vanilla.loader.Log.error("Failed to kill client", t);
+            }
             return;
         }
 
@@ -32,7 +49,12 @@ public final class KeyBridge {
             int b = m.bind().key();
             if (b == 0) continue;
             if (b == glfwKey) {
-                try { m.toggle(); } catch (Throwable ignored) {}
+                try {
+                    m.toggle();
+                    com.vanilla.loader.Log.info("Module toggled: " + m.name());
+                } catch (Throwable t) {
+                    com.vanilla.loader.Log.error("Failed to toggle module " + m.name(), t);
+                }
             }
         }
     }
