@@ -11,9 +11,6 @@ import org.lwjgl.glfw.GLFW;
 
 public class VanillaFabricClient implements ClientModInitializer {
     
-    private KeyBinding toggleGuiKey;
-    private KeyBinding killKey;
-    
     @Override
     public void onInitializeClient() {
         Log.info("Vanilla Client initializing client side...");
@@ -21,28 +18,16 @@ public class VanillaFabricClient implements ClientModInitializer {
         // Initialize GUI
         Vanilla.GUI.initialise();
         
-        // Register Right Shift keybinding
-        toggleGuiKey = KeyBindingHelper.registerKeyBinding(
-            "key.vanilla.toggle_gui",
-            GLFW.GLFW_KEY_RIGHT_SHIFT,
-            "Vanilla"
-        );
-        
-        // Register End keybinding for kill
-        killKey = KeyBindingHelper.registerKeyBinding(
-            "key.vanilla.kill",
-            GLFW.GLFW_KEY_END,
-            "Vanilla"
-        );
-        
-        // Tick event - check for key presses
+        // Tick event - check for key presses directly from GLFW
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            while (toggleGuiKey.wasPressed()) {
+            // Check Right Shift
+            if (client.getWindow().getKey(GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS) {
                 Vanilla.GUI.toggle();
                 Log.info("GUI toggled: " + (Vanilla.GUI.isOpen ? "OPEN" : "CLOSED"));
             }
             
-            while (killKey.wasPressed()) {
+            // Check End key
+            if (client.getWindow().getKey(GLFW.GLFW_KEY_END) == GLFW.GLFW_PRESS) {
                 Vanilla.die();
                 Log.info("Client killed");
             }
