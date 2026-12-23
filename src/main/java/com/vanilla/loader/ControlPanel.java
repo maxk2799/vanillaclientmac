@@ -285,7 +285,7 @@ public final class ControlPanel {
                 SwingUtilities.invokeLater(() -> {
                     if (Updater.status() == Updater.Status.UPDATE_AVAILABLE
                             && Updater.pending() != null
-                            && Updater.pending().exeUrl != null) {
+                            && Updater.pending().dmgUrl != null) {
                         Updater.applyPending();
                     } else {
                         Updater.applyPending(); // fallback: opens release page

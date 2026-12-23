@@ -12,26 +12,12 @@ import java.security.MessageDigest;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Self-updater. On daemon boot (and on manual Check-for-updates), hits the
- * GitHub Releases API, parses the latest tag, downloads the Windows EXE
- * installer, verifies its SHA-256 against the .sha256 companion asset the
- * workflow uploads, then launches the installer and exits so Windows can
- * replace the files.
- *
- * Fallback path: if the API call fails (private repo returning 404, no net,
- * rate-limited), we open the releases page in the user's browser so they
- * can download manually. Both toasts tell the user what's happening.
- *
- * SHA-256 verification is the integrity check in this tier. For the paid
- * tier we'll additionally require an Ed25519 signature over the SHA-256 by
- * the release-signing key (Crypto.ed25519Verify is already there).
+ * Self-updater. Checks GitHub Releases API for updates.
  */
 public final class Updater {
 
-    public static final String REPO    = "toywolfjama/VanillaClient";
-    // Injected at package time via jpackage --java-options -Dvanilla.version=...
-    // Falls back to "dev" when run from a plain `java -jar` without the flag.
-    public static final String VERSION = System.getProperty("vanilla.version", "dev");
+    public static final String REPO    = "maxk2799/vanillaclientmac";
+    public static final String VERSION = System.getProperty("vanilla.version", "1.0.0");
     private static final String API    = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String PAGE   = "https://github.com/" + REPO + "/releases/latest";
 
@@ -56,8 +42,10 @@ public final class Updater {
             Release r = fetchLatest();
             if (r == null) {
                 STATUS = Status.CHECK_FAILED;
-                STATUS_MSG = "couldn't reach the releases API (private repo or offline)";
+                STATUS_MSG = "couldn't reach the releases API";
                 Log.warn("update check: " + STATUS_MSG);
+                Toast.info("Vanilla", "Update check failed - opening releases page");
+                openPageInBrowser();
                 return;
             }
             LATEST_TAG = r.tag;
@@ -65,13 +53,14 @@ public final class Updater {
                 STATUS = Status.UP_TO_DATE;
                 STATUS_MSG = "up to date";
                 Log.info("update check: already on latest (" + VERSION + ")");
+                Toast.info("Vanilla", "You're up to date! (v" + VERSION + ")");
                 return;
             }
             STATUS = Status.UPDATE_AVAILABLE;
-            STATUS_MSG = "v" + r.tag + " available (you have v" + VERSION + ")";
+            STATUS_MSG = "v" + r.tag + " available";
             PENDING.set(r);
             Toast.info("Vanilla — update available",
-                    "v" + r.tag + " is out. Open the launcher → Update.");
+                    "v" + r.tag + " is out. Click to download.");
         } catch (Throwable t) {
             STATUS = Status.CHECK_FAILED;
             STATUS_MSG = t.getClass().getSimpleName();
@@ -79,9 +68,6 @@ public final class Updater {
         }
     }
 
-    /** Always does something. If a direct download URL is known, downloads +
-     *  verifies + runs. Otherwise opens the release page in the browser so
-     *  the user can grab it manually (needed for private repos). */
     public static void applyPending() {
         Release r = PENDING.get();
         if (r == null) {
@@ -89,26 +75,25 @@ public final class Updater {
             openPageInBrowser();
             return;
         }
-        if (r.exeUrl == null) { openPageInBrowser(); return; }
+        if (r.dmgUrl == null) { openPageInBrowser(); return; }
 
         new Thread(() -> {
             try {
                 Toast.info("Vanilla", "Downloading v" + r.tag + "...");
-                File tmp = File.createTempFile("vanilla-update-", ".exe");
-                download(r.exeUrl, tmp);
+                File tmp = File.createTempFile("vanilla-update-", ".dmg");
+                download(r.dmgUrl, tmp);
                 if (r.sha256 != null && !sha256Matches(tmp, r.sha256)) {
                     tmp.delete();
-                    Toast.error("Vanilla update", "SHA-256 mismatch. Download aborted.");
+                    Toast.error("Vanilla update", "SHA-256 mismatch.");
                     return;
                 }
-                Toast.info("Vanilla", "Launching installer...");
-                new ProcessBuilder(tmp.getAbsolutePath(), "/S").start();
+                Toast.info("Vanilla", "Opening DMG...");
+                Desktop.getDesktop().open(tmp);
                 Thread.sleep(500);
                 System.exit(0);
             } catch (Throwable t) {
                 Log.error("update apply failed", t);
-                Toast.error("Vanilla update failed", t.getClass().getSimpleName() + ": " + t.getMessage()
-                        + " — opening releases page.");
+                Toast.error("Vanilla update failed", t.getMessage() + " — opening releases page.");
                 openPageInBrowser();
             }
         }, "vanilla-updater-apply").start();
@@ -118,14 +103,12 @@ public final class Updater {
         try { Desktop.getDesktop().browse(new URI(PAGE)); } catch (Exception ignored) {}
     }
 
-    // ---- release API ----
-
     public static final class Release {
         public final String tag;
-        public final String exeUrl;  // installer .exe
-        public final String sha256;  // hex, lowercase
-        public Release(String tag, String exeUrl, String sha256) {
-            this.tag = tag; this.exeUrl = exeUrl; this.sha256 = sha256;
+        public final String dmgUrl;
+        public final String sha256;
+        public Release(String tag, String dmgUrl, String sha256) {
+            this.tag = tag; this.dmgUrl = dmgUrl; this.sha256 = sha256;
         }
     }
 
@@ -137,10 +120,10 @@ public final class Updater {
                 body = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             }
             String tag    = jsonStr(body, "tag_name");
-            String exeUrl = assetUrl(body, ".exe");
+            String dmgUrl = assetUrl(body, ".dmg");
             String shaUrl = assetUrl(body, ".sha256");
             String sha    = shaUrl == null ? null : fetchSha(shaUrl);
-            return new Release(tag, exeUrl, sha);
+            return new Release(tag, dmgUrl, sha);
         } catch (Throwable t) {
             Log.warn("fetchLatest failed: " + t);
             return null;
@@ -152,7 +135,6 @@ public final class Updater {
             URLConnection c = openWithUa(new URL(url));
             try (InputStream in = c.getInputStream()) {
                 String line = new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
-                // may be just a hash, or "hash  filename" — take first token
                 int sp = line.indexOf(' ');
                 return sp < 0 ? line.toLowerCase() : line.substring(0, sp).toLowerCase();
             }
@@ -161,8 +143,8 @@ public final class Updater {
 
     private static URLConnection openWithUa(URL u) throws Exception {
         URLConnection c = u.openConnection();
-        c.setConnectTimeout(5000);
-        c.setReadTimeout(15000);
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(20000);
         c.setRequestProperty("User-Agent", "Vanilla-Updater/" + VERSION);
         c.setRequestProperty("Accept", "application/vnd.github+json");
         return c;
@@ -192,8 +174,6 @@ public final class Updater {
         return null;
     }
 
-    // ---- download + verify ----
-
     private static void download(String url, File dest) throws Exception {
         URLConnection c = openWithUa(new URL(url));
         try (InputStream in = c.getInputStream();
@@ -216,8 +196,6 @@ public final class Updater {
             return sb.toString().equalsIgnoreCase(expectedHex.trim());
         } catch (Exception e) { return false; }
     }
-
-    // ---- version compare ----
 
     private static boolean isNewer(String latestTag, String current) {
         String a = latestTag.startsWith("v") ? latestTag.substring(1) : latestTag;

@@ -1,6 +1,5 @@
 package com.vanilla;
 
-import com.vanilla.auth.KeySystem;
 import com.vanilla.event.EventBus;
 import com.vanilla.event.impl.RenderEvent;
 import com.vanilla.event.impl.UpdateEvent;
@@ -10,9 +9,7 @@ import com.vanilla.hook.PacketHook;
 import com.vanilla.module.ModuleManager;
 
 /**
- * Root client singleton. Everything lives behind this — module manager, event
- * bus, mc access. ASM-patched methods call into the static hook methods here
- * so the deeper classes stay loosely coupled.
+ * Root client singleton. Everything lives behind this.
  */
 public final class Vanilla {
 
@@ -23,7 +20,6 @@ public final class Vanilla {
     public static final EventBus      EVENTS    = new EventBus();
     public static final ModuleManager MODULES   = new ModuleManager();
     public static final ClickGUI      GUI       = new ClickGUI();
-    public static final KeySystem     KEYSYSTEM = new KeySystem();
 
     private static volatile boolean booted = false;
     private static volatile boolean alive  = true;
@@ -37,10 +33,6 @@ public final class Vanilla {
         com.vanilla.loader.Log.info(NAME + " " + VERSION + " booting (target " + TARGET_MC + ")");
         try {
             MinecraftAccess.awaitReady(15_000L);
-            // Native injection can land during Minecraft's bootstrap. Do not
-            // retransform or touch game classes until the client has finished
-            // loading its resources; doing it early can trigger re-entrant
-            // class loading (ClassCircularityError / duplicate class definitions).
             if (!MinecraftAccess.awaitGameReady(120_000L)) {
                 com.vanilla.loader.Log.warn("Minecraft did not finish loading; deferring hooks");
                 return;
@@ -48,16 +40,20 @@ public final class Vanilla {
             MODULES.initialise();
             PacketHook.installChannelInterceptor();
             GUI.initialise();
-            KEYSYSTEM.loadQuiet();
-            // Retransform MC classes that are already loaded by the time we
-            // attached. The transformer only auto-fires on class loading,
-            // and MC's Keyboard / MinecraftClient / renderer / connection
-            // are loaded long before a pid-scan attach reaches us.
+            
+            // Retransform already loaded classes
             retransformAlreadyLoaded();
+            
             com.vanilla.loader.Log.info("boot complete, modules=" + MODULES.all().size());
-            com.vanilla.gui.Overlay.flash("VANILLA HOOKED",
-                    MODULES.all().size() + " modules loaded — Right Shift for menu", 4000);
+            
+            // Show overlay notification
+            com.vanilla.gui.Overlay.flash("VANILLA INJECTED",
+                    MODULES.all().size() + " modules loaded • Right Shift for menu", 5000);
+            
+            // Start HUD
             com.vanilla.gui.Hud.start();
+            
+            com.vanilla.loader.Log.info("Vanilla injected successfully!");
         } catch (Throwable t) {
             com.vanilla.loader.Log.error("boot failed", t);
             com.vanilla.gui.Overlay.flash("VANILLA — BOOT ERROR",
@@ -69,9 +65,7 @@ public final class Vanilla {
         try {
             java.lang.instrument.Instrumentation inst = com.vanilla.agent.VanillaAgent.INSTRUMENTATION;
             if (inst == null) return;
-            // Hand the transformer EVERY loaded class except known-safe
-            // package prefixes. The transformer's shape heuristics decide
-            // per-class; narrow name filters were missing obfuscated builds.
+            
             java.util.List<Class<?>> targets = new java.util.ArrayList<>();
             for (Class<?> c : inst.getAllLoadedClasses()) {
                 String n = c.getName();
@@ -87,17 +81,7 @@ public final class Vanilla {
             }
             if (targets.isEmpty()) return;
             com.vanilla.loader.Log.info("retransforming " + targets.size() + " already-loaded classes...");
-            // Log the first 60 net.minecraft.* class names we see so we can
-            // inspect what Mojmap is actually using at runtime.
-            int shown = 0;
-            StringBuilder mcNames = new StringBuilder("minecraft classes seen (first 60):");
-            for (Class<?> c : targets) {
-                if (!c.getName().startsWith("net.minecraft.")) continue;
-                mcNames.append("\n  ").append(c.getName());
-                if (++shown >= 60) break;
-            }
-            if (shown > 0) com.vanilla.loader.Log.info(mcNames.toString());
-            // batch the call — some JDKs OOM or stall on too-many-at-once
+            
             int BATCH = 400;
             for (int i = 0; i < targets.size(); i += BATCH) {
                 int end = Math.min(i + BATCH, targets.size());
@@ -124,7 +108,6 @@ public final class Vanilla {
             if (tickCount == 1 || tickCount % 500 == 0) {
                 com.vanilla.loader.Log.info("tick #" + tickCount + " (hook alive)");
             }
-            if ((tickCount & 0xFF) == 0) com.vanilla.auth.Watchdog.heartbeat();
             EVENTS.post(UpdateEvent.PRE);
             MODULES.tick();
             EVENTS.post(UpdateEvent.POST);
@@ -143,17 +126,11 @@ public final class Vanilla {
             EVENTS.post(RenderEvent.INSTANCE);
             GUI.render();
         } catch (Throwable ignored) {
-            // render path swallows — crashing the render loop crashes MC
         }
     }
 
     public static boolean isAlive() { return alive; }
 
-    /**
-     * Called by the Kill module. Flips the global alive flag, unregisters all
-     * modules, wipes the netty handlers, then asks the transformer to revert
-     * patched classes to their originals via Instrumentation.retransform.
-     */
     public static void die() {
         alive = false;
         try {
