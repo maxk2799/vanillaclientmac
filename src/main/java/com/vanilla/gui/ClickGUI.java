@@ -8,6 +8,7 @@ import net.minecraft.client.gui.DrawContext;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -82,7 +83,7 @@ public final class ClickGUI {
         
         // Draw and check buttons
         for (ModuleButton btn : buttons) {
-            btn.render(context);
+            btn.render(context, mc);
         }
         
         // Draw close hint
@@ -117,16 +118,21 @@ public final class ClickGUI {
             Log.info("Toggled " + module.name);
         }
         
-        void render(DrawContext context) {
-            MinecraftClient mc = MinecraftClient.getInstance();
+        void render(DrawContext context, MinecraftClient mc) {
             boolean hovered = isHovered();
             boolean enabled = module.isEnabled();
             int color = enabled ? 0xFF00AA00 : (hovered ? 0xFF303040 : 0xFF252530);
             
             context.fill(x, y, x + w, y + h, color);
             
-            // Draw text using context.drawText with correct signature
-            context.drawText(mc.textRenderer, module.name, x + 5, y + 5, 0xFFFFFFFF, false);
+            // Use reflection to call drawText with correct signature
+            try {
+                Method drawMethod = DrawContext.class.getDeclaredMethod("drawText", 
+                    mc.textRenderer.getClass(), String.class, int.class, int.class, int.class, boolean.class);
+                drawMethod.invoke(context, mc.textRenderer, module.name, x + 5, y + 5, 0xFFFFFFFF, false);
+            } catch (Exception e) {
+                Log.error("Failed to draw text", e);
+            }
             
             if (hovered) {
                 context.fill(x, y, x + w, y + h, 0x50FFFFFF);
