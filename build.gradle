@@ -1,9 +1,9 @@
 plugins {
-    id 'fabric-loom' version '1.7-SNAPSHOT'
+    id 'fabric-loom' version '1.10-SNAPSHOT'
     id 'maven-publish'
 }
 
-version = project.hasProperty('releaseVersion') ? project.property('releaseVersion') : '1.21.11'
+version = project.hasProperty('releaseVersion') ? project.property('releaseVersion') : '1.21.8'
 group = 'com.vanilla'
 
 base {
@@ -16,10 +16,10 @@ repositories {
 }
 
 dependencies {
-    minecraft 'com.mojang:minecraft:1.21.1'
-    mappings 'net.fabricmc:yarn:1.21.1+build.3:v2'
-    modImplementation 'net.fabricmc:fabric-loader:0.16.0'
-    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.104.0+1.21.1'
+    minecraft 'com.mojang:minecraft:1.21.8'
+    mappings 'net.fabricmc:yarn:1.21.8+build.1:v2'
+    modImplementation 'net.fabricmc:fabric-loader:0.16.9'
+    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.134.0+1.21.8'
     
     implementation 'org.ow2.asm:asm:9.11.1'
     implementation 'org.ow2.asm:asm-tree:9.11.1'
@@ -50,6 +50,7 @@ jar {
 tasks.register('fatJar', Jar) {
     group = 'build'
     archiveBaseName = 'vanilla-all'
+    zip64 = true
     manifest {
         attributes(
             'Main-Class': 'com.vanilla.loader.Loader',

@@ -7,8 +7,8 @@ import com.vanilla.module.ModuleManager;
 
 public final class Vanilla {
     public static final String NAME = "Vanilla";
-    public static final String VERSION = "1.21.11";
-    public static final String TARGET_MC = "1.21.11";
+    public static final String VERSION = "1.21.8";
+    public static final String TARGET_MC = "1.21.8";
     
     public static final EventBus EVENTS = new EventBus();
     public static final ModuleManager MODULES = new ModuleManager();
