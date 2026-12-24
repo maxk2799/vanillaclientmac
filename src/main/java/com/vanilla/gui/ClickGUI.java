@@ -5,6 +5,7 @@ import com.vanilla.loader.Log;
 import com.vanilla.module.Module;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.text.Text;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 
 import java.util.ArrayList;
