@@ -73,11 +73,11 @@ public final class ClickGUI {
         
         // Draw title
         context.drawCenteredTextWithShadow(mc.textRenderer, 
-            "VANILLA", startX + width/2, startY + 10, 0xFF00FF00);
+            Text.literal("VANILLA"), startX + width/2, startY + 10, 0xFF00FF00);
         
         // Draw module count
         context.drawCenteredTextWithShadow(mc.textRenderer, 
-            buttons.size() + " modules", startX + width/2, startY + 22, 0xFFAAAAAA);
+            Text.literal(buttons.size() + " modules"), startX + width/2, startY + 22, 0xFFAAAAAA);
         
         // Draw buttons
         for (ModuleButton btn : buttons) {
@@ -86,7 +86,7 @@ public final class ClickGUI {
         
         // Draw close hint
         context.drawCenteredTextWithShadow(mc.textRenderer, 
-            "Right Shift to close", startX + width/2, startY + height - 10, 0xFFAAAAAA);
+            Text.literal("Right Shift to close"), startX + width/2, startY + height - 10, 0xFFAAAAAA);
     }
     
     public void dispose() {
@@ -118,7 +118,7 @@ public final class ClickGUI {
             context.fill(x, y, x + w, y + h, color);
             
             String text = (enabled ? "[ON] " : "[OFF] ") + module.name;
-            context.drawText(mc.textRenderer, text, x + 5, y + 5, 0xFFFFFFFF, false);
+            context.drawText(mc.textRenderer, Text.literal(text), x + 5, y + 5, 0xFFFFFFFF, false);
         }
     }
 }
