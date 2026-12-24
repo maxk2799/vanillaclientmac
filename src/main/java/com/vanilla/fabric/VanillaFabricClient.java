@@ -20,13 +20,15 @@ public class VanillaFabricClient implements ClientModInitializer {
         Vanilla.boot();
         
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            
             // Check right shift
-            if (client.getWindow() != null) {
-                int action = GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_RIGHT_SHIFT);
+            if (mc.getWindow() != null) {
+                int action = GLFW.glfwGetKey(mc.getWindow().getHandle(), GLFW.GLFW_KEY_RIGHT_SHIFT);
                 boolean isPressed = action == GLFW.GLFW_PRESS;
                 
                 if (isPressed && !lastRightShift) {
-                    Log.info("Right Shift pressed!");
+                    Log.info("RIGHT SHIFT PRESSED!");
                     Vanilla.GUI.toggle();
                 }
                 lastRightShift = isPressed;
@@ -34,22 +36,24 @@ public class VanillaFabricClient implements ClientModInitializer {
             
             // Check mouse click on GUI
             if (Vanilla.GUI.isOpen()) {
-                MinecraftClient mc = MinecraftClient.getInstance();
                 try {
-                    Field pressedField = mc.mouse.getClass().getDeclaredField("button");
-                    pressedField.setAccessible(true);
-                    boolean isClicking = pressedField.getInt(mc.mouse) == 0;
+                    Field buttonField = mc.mouse.getClass().getDeclaredField("button");
+                    buttonField.setAccessible(true);
+                    boolean isClicking = buttonField.getInt(mc.mouse) == 0;
                     
                     if (isClicking && !lastMouseClick) {
                         Field xField = mc.mouse.getClass().getDeclaredField("x");
                         Field yField = mc.mouse.getClass().getDeclaredField("y");
                         xField.setAccessible(true);
                         yField.setAccessible(true);
-                        Vanilla.GUI.onMouseClick((int)xField.getDouble(mc.mouse), (int)yField.getDouble(mc.mouse));
+                        int clickX = (int) xField.getDouble(mc.mouse);
+                        int clickY = (int) yField.getDouble(mc.mouse);
+                        Log.info("MOUSE CLICK at: " + clickX + ", " + clickY);
+                        Vanilla.GUI.onMouseClick(clickX, clickY);
                     }
                     lastMouseClick = isClicking;
                 } catch (Exception e) {
-                    Log.error("Mouse click error", e);
+                    Log.error("Mouse error", e);
                 }
             }
             
