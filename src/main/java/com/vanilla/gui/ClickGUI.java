@@ -56,7 +56,7 @@ public final class ClickGUI {
         buttons.clear();
         int y = startY + 30;
         for (Module m : Vanilla.MODULES.all()) {
-            if (buttons.size() < 15) { // Show first 15
+            if (buttons.size() < 15) {
                 buttons.add(new ModuleButton(startX + 5, y, width - 10, 22, m));
                 y += 24;
             }
@@ -69,12 +69,6 @@ public final class ClickGUI {
         
         // Draw background
         context.fill(startX, startY, startX + width, startY + height, 0xFF202025);
-        
-        // Draw border
-        context.drawHorizontalLine(startX, startX + width, startY, 0xFFFFFFFF);
-        context.drawHorizontalLine(startX, startX + width, startY + height, 0xFFFFFFFF);
-        context.drawVerticalLine(startX, startY, startY + height, 0xFFFFFFFF);
-        context.drawVerticalLine(startX + width, startY, startY + height, 0xFFFFFFFF);
         
         // Draw title
         context.drawCenteredTextWithShadow(mc.textRenderer, 
